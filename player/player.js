@@ -1,0 +1,315 @@
+import { Playback } from './playback.js'
+
+const byId = id => document.getElementById(id)
+const files = byId('files')
+const tags = byId('tags')
+const table = byId('tracks')
+const tbody = table.tBodies[0]
+const seek = byId('seek')
+const time = byId('time')
+const playback = new Playback()
+
+const metadata = new Map()
+const tagLabels = {
+  title: 'Title', artist: 'Artist', album: 'Album', tracknumber: 'Track', date: 'Date',
+}
+
+let tracks = []
+let selection = null
+let highlightedRow = null
+let currentRow = null
+let displayedTrack = null
+let addQueue = Promise.resolve()
+let libraryError = ''
+let previewingSeek = false
+
+function element(tag, text) {
+  const node = document.createElement(tag)
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+function metadataFor(path) {
+  if (!metadata.has(path)) {
+    const request = (async () => {
+      const response = await fetch(`../meta/${path}meta.json`)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const { folders, songs } = await response.json()
+      return {
+        folders,
+        tracks: songs.map(song => ({
+          ...song,
+          tags: song.tags ?? {},
+          url: `../music/${path}${encodeURIComponent(song.name)}`,
+        })),
+      }
+    })()
+    metadata.set(path, request)
+    request.catch(() => metadata.delete(path))
+  }
+  return metadata.get(path)
+}
+
+const folderPath = (path, folder) => `${path}${encodeURIComponent(folder)}/`
+
+async function folderTracks(path) {
+  const { folders, tracks } = await metadataFor(path)
+  const children = await Promise.all(folders.map(folder => folderTracks(folderPath(path, folder))))
+  return tracks.concat(children.flat())
+}
+
+function addTracks(load) {
+  // Preserve the order of add actions even when a folder needs multiple requests.
+  addQueue = addQueue.then(async () => {
+    try {
+      const additions = await load()
+      // A file can appear more than once in the playlist.
+      tracks = tracks.concat(additions.map(track => ({ ...track })))
+      selection ??= tracks[0] ?? null
+      libraryError = ''
+      renderPlaylist()
+    } catch (error) {
+      libraryError = `Could not add tracks (${error.message}).`
+      renderTransport()
+    }
+  })
+}
+
+function addButton(label, load) {
+  const button = element('button', '+')
+  button.type = 'button'
+  button.className = 'tree-add'
+  button.title = label
+  button.setAttribute('aria-label', label)
+  button.addEventListener('click', event => {
+    if (event.detail <= 1) addTracks(load)
+  })
+  return button
+}
+
+function treeFolder(name, path, root = false) {
+  const folder = element('div')
+  folder.className = 'tree-folder'
+  const details = element('details')
+  const summary = element('summary', name)
+  const list = element('ul')
+  details.append(summary, list)
+  folder.append(details, addButton(`Add all tracks in ${name}`, () => folderTracks(path)))
+
+  let loaded = false
+  async function expand() {
+    if (!details.open || loaded) return
+    loaded = true
+    list.replaceChildren(element('li', 'Loading…'))
+    try {
+      const { folders, tracks } = await metadataFor(path)
+      const entries = folders.map(folder => {
+        const item = element('li')
+        item.append(treeFolder(folder, folderPath(path, folder)))
+        return item
+      })
+      if (folders.length && tracks.length) {
+        const item = element('li', 'Files in this folder')
+        item.className = 'tree-file'
+        item.append(addButton('Add files in this folder', () => tracks))
+        entries.unshift(item)
+      }
+      for (const track of tracks) {
+        const item = element('li')
+        item.className = 'tree-file'
+        const file = element('button', track.name)
+        file.className = 'file'
+        file.type = 'button'
+        file.addEventListener('focus', () => renderTags(track))
+        file.addEventListener('click', () => renderTags(track))
+        item.append(file, addButton(`Add ${track.name}`, () => [track]))
+        entries.push(item)
+      }
+      list.replaceChildren(...entries)
+    } catch (error) {
+      const item = element('li', `Could not load folder (${error.message}). `)
+      const retry = element('button', 'Retry')
+      retry.type = 'button'
+      retry.addEventListener('click', () => {
+        loaded = false
+        expand()
+      })
+      item.append(retry)
+      list.replaceChildren(item)
+    }
+  }
+
+  details.addEventListener('toggle', expand)
+  details.open = root
+  return folder
+}
+
+function renderTags(track) {
+  if (!track) {
+    const hint = element('p', 'Select a track to see its tags.')
+    hint.className = 'hint'
+    tags.replaceChildren(hint)
+    return
+  }
+
+  const list = element('dl')
+  for (const [key, value] of Object.entries(track.tags)) {
+    if (value) list.append(element('dt', tagLabels[key] ?? key), element('dd', value))
+  }
+  list.append(element('dt', 'File'), element('dd', track.name))
+  tags.replaceChildren(list)
+}
+
+function markSelection(track) {
+  selection = track
+  highlightedRow?.removeAttribute('data-selected')
+  highlightedRow = tbody.rows[tracks.indexOf(track)] ?? null
+  highlightedRow?.setAttribute('data-selected', '')
+  byId('remove').disabled = !track
+  renderTags(track)
+}
+
+function renderPlaylist() {
+  const restoreFocus = tbody.contains(document.activeElement)
+  const rows = tracks.map((track, index) => {
+    const row = element('tr')
+    const title = element('button', track.tags.title || track.name)
+    title.type = 'button'
+    title.className = 'track-title'
+    title.title = 'Double-click or press Enter to play'
+    title.addEventListener('focus', () => markSelection(track))
+    row.addEventListener('click', () => {
+      title.focus()
+      markSelection(track)
+    })
+    row.addEventListener('dblclick', () => playback.cue(track, true))
+    const titleCell = element('td')
+    titleCell.append(title)
+    row.append(element('td', index + 1), titleCell, element('td', track.tags.artist || ''),
+      element('td', track.tags.album || ''), element('td', track.tags.date || ''))
+    return row
+  })
+  tbody.replaceChildren(...rows)
+  table.hidden = !tracks.length
+  byId('playlist-empty').hidden = Boolean(tracks.length)
+  byId('track-count').textContent = tracks.length ? `(${tracks.length})` : ''
+  byId('clear').disabled = !tracks.length
+  markSelection(selection)
+  if (restoreFocus && highlightedRow) highlightedRow.querySelector('button').focus()
+  playback.setTracks(tracks)
+}
+
+function removeSelected() {
+  const index = tracks.indexOf(selection)
+  if (index < 0) return
+  tracks = tracks.filter(track => track !== selection)
+  selection = tracks[Math.min(index, tracks.length - 1)] ?? null
+  renderPlaylist()
+}
+
+tbody.addEventListener('keydown', event => {
+  const index = tracks.indexOf(selection)
+  switch (event.key) {
+    case 'Enter':
+      event.preventDefault()
+      if (selection) playback.cue(selection, true)
+      break
+    case 'Delete':
+      event.preventDefault()
+      removeSelected()
+      break
+    case 'ArrowDown':
+    case 'ArrowUp': {
+      event.preventDefault()
+      const nextIndex = index + (event.key === 'ArrowDown' ? 1 : -1)
+      tbody.rows[nextIndex]?.querySelector('button').focus()
+      break
+    }
+  }
+})
+
+function timestamp(seconds) {
+  const whole = Math.floor(seconds)
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
+function renderProgress() {
+  const duration = playback.duration
+  seek.disabled = duration === 0
+  if (!previewingSeek) {
+    seek.max = duration || 1
+    seek.value = playback.position
+  }
+  const position = previewingSeek ? seek.valueAsNumber : playback.position
+  seek.setAttribute('aria-valuetext', `${timestamp(position)} of ${timestamp(duration)}`)
+  time.textContent = `${timestamp(position)} / ${timestamp(duration)}`
+}
+
+function renderTransport() {
+  const { track, playing, error } = playback
+  const index = tracks.indexOf(track)
+  if (displayedTrack !== track) {
+    displayedTrack = track
+    previewingSeek = false
+  }
+  currentRow?.removeAttribute('aria-current')
+  currentRow = tbody.rows[index] ?? null
+  currentRow?.setAttribute('aria-current', 'true')
+
+  byId('play').textContent = playing ? 'Pause' : 'Play'
+  byId('play').disabled = !tracks.length
+  byId('stop').disabled = !track
+  byId('previous').disabled = index <= 0
+  byId('next').disabled = index < 0 || index >= tracks.length - 1
+
+  const title = track?.tags.title || track?.name
+  const artist = track?.tags.artist
+  const nowPlaying = byId('now-playing')
+  const text = track ? [title, artist].filter(Boolean).join(' — ') : 'No track loaded'
+  if (nowPlaying.textContent !== text) nowPlaying.textContent = text
+
+  const status = byId('status')
+  const message = error || libraryError || (playing && !playback.current ? 'Loading audio…' : '')
+  if (status.textContent !== message) status.textContent = message
+  status.hidden = !message
+  renderProgress()
+}
+
+byId('remove').addEventListener('click', removeSelected)
+byId('clear').addEventListener('click', () => {
+  tracks = []
+  selection = null
+  renderPlaylist()
+})
+byId('play').addEventListener('click', () => {
+  if (playback.playing) playback.pause()
+  else if (playback.track) playback.play()
+  else playback.cue(selection ?? tracks[0], true)
+})
+byId('stop').addEventListener('click', () => playback.stop())
+for (const [id, step] of [['previous', -1], ['next', 1]]) {
+  byId(id).addEventListener('click', () => {
+    const track = tracks[tracks.indexOf(playback.track) + step]
+    if (track) playback.cue(track, playback.playing)
+  })
+}
+byId('volume').addEventListener('input', event => playback.setVolume(event.target.valueAsNumber))
+seek.addEventListener('input', () => {
+  previewingSeek = true
+  renderProgress()
+})
+seek.addEventListener('change', () => {
+  if (!previewingSeek) return
+  previewingSeek = false
+  playback.seek(seek.valueAsNumber)
+})
+for (const event of ['blur', 'pointercancel']) {
+  seek.addEventListener(event, () => {
+    previewingSeek = false
+    renderProgress()
+  })
+}
+
+playback.addEventListener('change', renderTransport)
+window.setInterval(renderProgress, 150)
+files.append(treeFolder('Music', '', true))

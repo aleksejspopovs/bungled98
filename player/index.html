@@ -1,133 +1,59 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
-	<meta charset='utf-8'>
-	<title>bungled98</title>
-<script type="importmap">
-  {
-    "imports": {
-      "preact": "https://esm.sh/preact@10.19.6",
-      "preact/": "https://esm.sh/preact@10.19.6/",
-      "htm/preact": "https://esm.sh/htm@3.1.1/preact?external=preact",
-      "gapless-5": "https://esm.sh/@regosen/gapless-5@1.5.0"
-    }
-  }
-</script>
-<!--
-  the gapless5 gui is broken when importing it as a module.
-  once we're no longer using the gui we should be ok to switch
-  back to the module.
--->
-<link href="gapless5.css" rel="stylesheet" type="text/css" />
-<script src='./gapless5.js'></script>
-<script type="module">
-import { render } from 'preact'
-import { useReducer, useState, useEffect } from 'preact/hooks'
-import { html } from 'htm/preact'
-// import { Gapless5 } from 'gapless-5';
-
-const playerGui = document.createElement('div')
-playerGui.id = 'gapless-5-player-ui'
-document.body.appendChild(playerGui)
-const PLAYER = new Gapless5({guiId: playerGui.id, loadLimit: 3})
-
-class FileSystem {
-  constructor (metaRoot, musicRoot) {
-    this._metaRoot = metaRoot
-    this._musicRoot = musicRoot
-
-    this._loadPromise = {}
-  }
-
-  _metaPath (path) {
-    return `${this._metaRoot}/${this.joinPath(path, 'meta.json')}`
-  }
-
-  _songPath (path, name) {
-    return `${this._musicRoot}/${this.joinPath(path, name)}`
-  }
-
-  joinPath (path, next) {
-    return path === '' ? next : `${path}/${next}`
-  }
-
-  get (path) {
-    if (this._loadPromise[path] === undefined) {
-      this._loadPromise[path] = this._load(path)
-    }
-    return this._loadPromise[path]
-  }
-
-  async getTracks (path) {
-    const { songs } = await this.get(path)
-    return songs.map(song => this._songPath(path, song.name))
-  }
-
-  async getTracksRecursively (path) {
-    const root = await this.get(path),
-      rootTracks = await this.getTracks(path),
-      childTracks = await Promise.all(
-        root.folders.map(folder => this.getTracksRecursively(this.joinPath(path, folder)))
-      )
-    return rootTracks.concat(childTracks.flat())
-  }
-
-  async _load (path) {
-    const response = await fetch(this._metaPath(path)),
-      json = await response.json()
-    return json
-  }
-}
-
-const FS = new FileSystem('../meta', '../music')
-
-function Tree({ path }) {
-  const isRoot = (path === ''),
-    pathParts = path.split('/'),
-    displayName = isRoot ? '[root]' : pathParts[pathParts.length - 1]
-  const [expanded, setExpanded] = useState(isRoot)
-  const [data, setData] = useState(null)
-
-  useEffect(() => {
-    if (!expanded || (data !== null)) {
-      return
-    }
-
-    FS.get(path).then(setData)
-  }, [path, expanded])
-
-  const toggleExpanded = () => setExpanded(!expanded)
-
-  const enqueue = (recurse) => {
-    const trackPromise = recurse ? FS.getTracksRecursively(path) : FS.getTracks(path)
-    trackPromise.then(tracks => tracks.forEach(PLAYER.addTrack))
-  }
-
-  return html`
-    <button onClick=${toggleExpanded}>${expanded ? '-' : '+'}</button>
-    <span onDblClick=${() => enqueue(true)}>${displayName}</span>
-    <ul style=${!expanded ? 'display: none' : ''}>
-      ${
-        data
-        ? html`
-            ${data.songs.length ? html`<li key='__songs' onDblClick=${() => enqueue(false)}>${data.songs.length} songs</li>` : null}
-            ${data.folders.map((folder) => html`<li key=${folder}><${Tree} path=${FS.joinPath(path, folder)} /></li>`)}
-          `
-        : html`<li key='__loading'>Loading...</li>`
-      }
-    </ul>
-  `
-}
-
-export function App() {
-  return html`
-    <${Tree} path='' />
-  `;
-}
-
-render(html`<${App} />`, document.body)
-</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>bungled98</title>
+  <link rel="stylesheet" href="./player.css">
+  <script type="module" src="./player.js"></script>
 </head>
 <body>
+  <main class="workspace">
+    <div class="sidebar">
+      <section aria-labelledby="files-heading">
+        <header><h2 id="files-heading">Files</h2></header>
+        <div id="files" class="pane"></div>
+      </section>
+      <section aria-labelledby="tags-heading">
+        <header><h2 id="tags-heading">Tags</h2></header>
+        <div id="tags" class="pane"><p class="hint">Select a track to see its tags.</p></div>
+      </section>
+    </div>
+    <section aria-labelledby="playlist-heading">
+      <header>
+        <h2 id="playlist-heading">Playlist <span id="track-count"></span></h2>
+        <div>
+          <button id="remove" type="button" disabled>Remove</button>
+          <button id="clear" type="button" disabled>Clear</button>
+        </div>
+      </header>
+      <div class="pane" id="playlist">
+        <p id="playlist-empty" class="hint">Use + beside a file or folder to add tracks.</p>
+        <table id="tracks" aria-labelledby="playlist-heading" hidden>
+          <thead>
+            <tr>
+              <th scope="col">#</th><th scope="col">Title</th><th scope="col">Artist</th>
+              <th scope="col">Album</th><th scope="col">Date</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <footer aria-label="Playback">
+    <div class="buttons">
+      <button id="previous" type="button" disabled>Previous</button>
+      <button id="play" type="button" disabled>Play</button>
+      <button id="stop" type="button" disabled>Stop</button>
+      <button id="next" type="button" disabled>Next</button>
+    </div>
+    <span id="now-playing" aria-live="polite">No track loaded</span>
+    <input id="seek" type="range" aria-label="Playback position" min="0" max="1" step="any" value="0" disabled>
+    <span id="time">0:00 / 0:00</span>
+    <label for="volume">Volume</label>
+    <input id="volume" type="range" min="0" max="1" step="0.01" value="1">
+    <span id="status" role="status" hidden></span>
+  </footer>
 </body>
 </html>
