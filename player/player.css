@@ -145,6 +145,7 @@ tbody tr[aria-current="true"] { font-weight: bold; }
 
 footer { flex-wrap: wrap; border-block-start: 1px solid var(--border); }
 .buttons { display: flex; gap: 0.25rem; }
+.buttons button { min-inline-size: 2rem; }
 #now-playing { max-width: min(25rem, 100%); overflow-wrap: anywhere; }
 #seek { flex: 1 1 7rem; min-width: 4rem; }
 #time { font-variant-numeric: tabular-nums; white-space: nowrap; }

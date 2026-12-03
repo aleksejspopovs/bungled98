@@ -256,8 +256,11 @@ function renderTransport() {
   currentRow = tbody.rows[index] ?? null
   currentRow?.setAttribute('aria-current', 'true')
 
-  byId('play').textContent = playing ? 'Pause' : 'Play'
-  byId('play').disabled = !tracks.length
+  const play = byId('play')
+  play.textContent = playing ? '⏸︎' : '►'
+  play.title = playing ? 'Pause' : 'Play'
+  play.setAttribute('aria-label', play.title)
+  play.disabled = !tracks.length
   byId('stop').disabled = !track
   byId('previous').disabled = index <= 0
   byId('next').disabled = index < 0 || index >= tracks.length - 1

@@ -43,10 +43,10 @@
   </main>
   <footer aria-label="Playback">
     <div class="buttons">
-      <button id="previous" type="button" disabled>Previous</button>
-      <button id="play" type="button" disabled>Play</button>
-      <button id="stop" type="button" disabled>Stop</button>
-      <button id="next" type="button" disabled>Next</button>
+      <button id="previous" type="button" aria-label="Previous track" title="Previous track" disabled>⏮︎</button>
+      <button id="play" type="button" aria-label="Play" title="Play" disabled>►</button>
+      <button id="stop" type="button" aria-label="Stop" title="Stop" disabled>⏹︎</button>
+      <button id="next" type="button" aria-label="Next track" title="Next track" disabled>⏭︎</button>
     </div>
     <span id="now-playing" aria-live="polite">No track loaded</span>
     <input id="seek" type="range" aria-label="Playback position" min="0" max="1" step="any" value="0" disabled>
