@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -75,11 +76,12 @@ func (m mediaEntry) MarshalXML(enc *xml.Encoder, _ xml.StartElement) error {
 }
 
 type mediaCollection struct {
-	ID           string `xml:"id"`
-	Type         string `xml:"itemType"`
-	Title        string `xml:"title"`
-	CanPlay      bool   `xml:"canPlay,omitempty"`
-	CanEnumerate bool   `xml:"canEnumerate"`
+	ID           string  `xml:"id"`
+	Type         string  `xml:"itemType"`
+	Title        string  `xml:"title"`
+	CanPlay      bool    `xml:"canPlay,omitempty"`
+	CanEnumerate bool    `xml:"canEnumerate"`
+	AlbumArtURI  *string `xml:"albumArtURI,omitempty"`
 }
 
 type mediaTrack struct {
@@ -123,6 +125,19 @@ func (i item) mediaEntry() mediaEntry {
 			CanPlay:     true,
 		},
 	}}
+}
+
+func (c *catalog) mediaEntry(ctx context.Context, i item) mediaEntry {
+	entry := i.mediaEntry()
+	if i.kind == musicFolder && i.path != "" && ctx.Err() == nil {
+		// A missing child index should not prevent browsing the parent.
+		doc, err := c.load(ctx, i.musicIndex())
+		if err == nil && len(doc.Songs) > 0 && len(doc.Folders)+len(doc.Playlists)+len(doc.Tracks) == 0 {
+			entry.Collection.Type = "album"
+			entry.Collection.AlbumArtURI = new(string) // Use Sonos's default artwork.
+		}
+	}
+	return entry
 }
 
 func displayText(s string) string {
@@ -211,10 +226,24 @@ func (c *catalog) browse(ctx context.Context, parent item, index, count int, rec
 		total = len(children)
 		page.add(children)
 	}
-	list := mediaList{Index: index, Count: len(page.items), Total: total}
-	for _, child := range page.items {
-		list.Items = append(list.Items, child.mediaEntry())
+	list := mediaList{Index: index, Count: len(page.items), Total: total, Items: make([]mediaEntry, len(page.items))}
+	var lookups sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for index, child := range page.items {
+		if child.kind != musicFolder || child.path == "" {
+			list.Items[index] = child.mediaEntry()
+			continue
+		}
+		// Cold pages can require one index fetch per folder.
+		slots <- struct{}{}
+		lookups.Add(1)
+		go func() {
+			defer lookups.Done()
+			defer func() { <-slots }()
+			list.Items[index] = c.mediaEntry(ctx, child)
+		}()
 	}
+	lookups.Wait()
 	return list, nil
 }
 
@@ -292,7 +321,7 @@ func (c *catalog) serveItem(ctx context.Context, w http.ResponseWriter, call soa
 	case "getExtendedMetadata":
 		writeResponse(w, call, struct {
 			Result extendedMetadata `xml:"getExtendedMetadataResult"`
-		}{extendedMetadata{Item: item.mediaEntry()}})
+		}{extendedMetadata{Item: c.mediaEntry(ctx, item)}})
 	case "getMediaMetadata":
 		if item.kind != track {
 			writeCatalogFault(w, errNotFound)

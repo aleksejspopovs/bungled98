@@ -170,6 +170,10 @@ func validSegment(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\\x00") && !strings.ContainsAny(s, "\r\n")
 }
 
+func (i item) musicIndex() string {
+	return path.Join("meta", i.path, "meta.json")
+}
+
 func (c *catalog) children(ctx context.Context, parent item) ([]item, *int, error) {
 	if parent.kind == rootKind {
 		return []item{playlists, music}, nil, nil
@@ -181,7 +185,7 @@ func (c *catalog) children(ctx context.Context, parent item) ([]item, *int, erro
 	file := parent.path
 	switch parent.kind {
 	case musicFolder:
-		file = path.Join("meta", file, "meta.json")
+		file = parent.musicIndex()
 	case playlistFolder:
 		file = path.Join("playlists", file, "meta.json")
 	case playlist:

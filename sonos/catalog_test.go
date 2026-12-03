@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -27,9 +28,12 @@ func (fn catalogTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func testCatalog(t *testing.T, documents map[string]string, hits map[string]int) *catalog {
 	t.Helper()
+	var mu sync.Mutex
 	client := &http.Client{Transport: catalogTransport(func(req *http.Request) (*http.Response, error) {
 		file := req.URL.Path
+		mu.Lock()
 		hits[file]++
+		mu.Unlock()
 		user, password, _ := req.BasicAuth()
 		if user != testUpstreamUser || password != testUpstreamPassword {
 			return nil, fmt.Errorf("missing upstream authentication")
@@ -181,5 +185,60 @@ func TestRootBrowseMarksCollectionsEnumerable(t *testing.T) {
 	}
 	if len(result.Collections) != 2 || !result.Collections[0].CanEnumerate || !result.Collections[1].CanEnumerate {
 		t.Fatalf("both root collections must explicitly advertise canEnumerate=true: %s", data)
+	}
+}
+
+func TestSongOnlyFoldersArePlayableAlbums(t *testing.T) {
+	s := &service{}
+	s.catalog.Store(testCatalog(t, map[string]string{
+		"/meta/meta.json":        `{"folders":["Record","Mixed","Empty","Missing"],"songs":[]}`,
+		"/meta/Record/meta.json": `{"folders":[],"songs":[{"name":"01.mp3"},{"name":"02.mp3"}],"total":2}`,
+		"/meta/Mixed/meta.json":  `{"folders":["Disc"],"songs":[{"name":"01.mp3"}]}`,
+		"/meta/Empty/meta.json":  `{"folders":[],"songs":[]}`,
+	}, make(map[string]int)))
+	call := func(operation, args string, result any) {
+		t.Helper()
+		body := `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><` + operation + ` xmlns="http://www.sonos.com/Services/1.1">` + args + `</` + operation + `></s:Body></s:Envelope>`
+		w := httptest.NewRecorder()
+		s.serveSMAPI(w, httptest.NewRequest(http.MethodPost, "/smapi", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned HTTP %d: %s", operation, w.Code, w.Body.String())
+		}
+		if err := xml.Unmarshal(w.Body.Bytes(), result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var listing struct {
+		Collections []mediaCollection `xml:"Body>getMetadataResponse>getMetadataResult>mediaCollection"`
+	}
+	const firstPage = `<index>0</index><count>10</count>`
+	call("getMetadata", `<id>music</id>`+firstPage, &listing)
+	if len(listing.Collections) != 4 {
+		t.Fatalf("got %d collections, want 4", len(listing.Collections))
+	}
+	album := listing.Collections[0]
+	if album.Title != "Record" || album.Type != "album" || !album.CanPlay || !album.CanEnumerate || album.AlbumArtURI == nil {
+		t.Fatalf("unexpected album metadata: %+v", album)
+	}
+	for _, collection := range listing.Collections[1:] {
+		if collection.Type != "container" {
+			t.Errorf("%q has type %q, want container", collection.Title, collection.Type)
+		}
+	}
+	albumID := `<id>` + album.ID + `</id>`
+	var details struct {
+		Collection mediaCollection `xml:"Body>getExtendedMetadataResponse>getExtendedMetadataResult>mediaCollection"`
+	}
+	call("getExtendedMetadata", albumID, &details)
+	if details.Collection.ID != album.ID || details.Collection.Type != "album" || !details.Collection.CanPlay {
+		t.Fatalf("unexpected extended album metadata: %+v", details.Collection)
+	}
+	var playback struct {
+		Tracks []mediaTrack `xml:"Body>getMetadataResponse>getMetadataResult>mediaMetadata"`
+	}
+	call("getMetadata", albumID+firstPage+`<recursive>true</recursive>`, &playback)
+	tracks := playback.Tracks
+	if len(tracks) != 2 || tracks[0].Title != "01.mp3" || tracks[1].Title != "02.mp3" || !tracks[0].Metadata.CanPlay || !tracks[1].Metadata.CanPlay {
+		t.Fatalf("unexpected Play All tracks: %+v", tracks)
 	}
 }
