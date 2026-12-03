@@ -1,0 +1,21 @@
+[Unit]
+Description=bungled98 Sonos Music API adapter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=bungled98-sonos
+Group=caddy
+RuntimeDirectory=bungled98-sonos
+RuntimeDirectoryMode=0750
+EnvironmentFile=/etc/bungled98-sonos.env
+ExecStart=/usr/local/bin/bungled98-sonos
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

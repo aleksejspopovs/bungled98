@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>bungled98</title>
+  <rect width="256" height="256" rx="42" fill="#181818"/>
+  <g fill="none" stroke="#E5FF70" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M40 87V160 M40 136 A21 21 0 1 1 40 137"/>
+    <path d="M139 120 A21 21 0 1 0 138.9 120 M139 120 V137 Q139 158 116 160"/>
+    <circle cx="194" cy="106" r="17"/>
+    <circle cx="194" cy="143" r="20"/>
+  </g>
+  <path d="M47 127 L47 147 L63 137 Z" fill="#E5FF70"/>
+</svg>

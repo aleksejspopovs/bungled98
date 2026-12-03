@@ -1,0 +1,30 @@
+{$SONOS_HOST:sonos.example.com} {
+	log bungled98_sonos {
+		output stderr
+		format filter {
+			request>headers delete
+			resp_headers delete
+			request>uri delete
+		}
+	}
+
+	vars /smapi/* bungled98_token {file./etc/caddy/bungled98-smapi-token}
+	@sonos <<CEL
+		method('POST')
+		&& {path}.matches('^/smapi/[0-9a-f]+$')
+		&& type({http.vars.bungled98_token}) == string
+		&& size({http.vars.bungled98_token}) in [32, 64]
+		&& {path} == '/smapi/' + {http.vars.bungled98_token}
+		CEL
+	handle @sonos {
+		rewrite /smapi
+		reverse_proxy unix//run/bungled98-sonos/smapi.sock
+	}
+	handle {
+		respond 404
+	}
+	# Keep the original request URI out of the default proxy error log.
+	handle_errors {
+		respond 502
+	}
+}

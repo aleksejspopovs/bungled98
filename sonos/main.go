@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	socket := flag.String("socket", "/run/bungled98-sonos/smapi.sock", "Unix socket to listen on")
+	flag.Parse()
+	if err := run(*socket); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(socket string) error {
+	base, err := url.Parse(os.Getenv("BUNGLED98_UPSTREAM_URL"))
+	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Hostname() == "" || base.User != nil {
+		return errors.New("BUNGLED98_UPSTREAM_URL must be an HTTP(S) URL without embedded credentials")
+	}
+	user := os.Getenv("BUNGLED98_UPSTREAM_USER")
+	password := os.Getenv("BUNGLED98_UPSTREAM_PASSWORD")
+	if user == "" || password == "" {
+		return errors.New("BUNGLED98_UPSTREAM_USER and BUNGLED98_UPSTREAM_PASSWORD must be set")
+	}
+	client := &http.Client{
+		Timeout: 8 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	s := &service{}
+	s.catalog.Store(newCatalog(upstreamConfig{base: *base, user: user, password: password}, client))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /smapi", s.serveSMAPI)
+	server := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
+	defer signal.Stop(signals)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if err := os.Chmod(socket, 0660); err != nil {
+		return err
+	}
+
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- server.Serve(listener)
+	}()
+	log.Printf("SMAPI listening on %s", socket)
+
+	for {
+		select {
+		case err := <-serveErr:
+			return err
+		case received := <-signals:
+			if received == syscall.SIGHUP {
+				s.purge()
+				log.Print("Purged upstream metadata cache")
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := server.Shutdown(ctx); err != nil {
+				return err
+			}
+			if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		}
+	}
+}
