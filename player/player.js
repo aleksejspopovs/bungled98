@@ -8,21 +8,47 @@ const tbody = table.tBodies[0]
 const seek = byId('seek')
 const time = byId('time')
 const playback = new Playback()
+const playlistStorageKey = 'bungled98.playlist.v1'
 
 const metadata = new Map()
 const tagLabels = {
   title: 'Title', artist: 'Artist', album: 'Album', tracknumber: 'Track', date: 'Date',
 }
 
-let tracks = []
+let tracks = readPlaylist()
 let trackRows = []
-let selection = null
+let selection = tracks[0] ?? null
 let highlightedRow = null
 let currentRow = null
 let displayedTrack = null
 let addQueue = Promise.resolve()
 let libraryError = ''
 let previewingSeek = false
+
+function readPlaylist() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(playlistStorageKey))
+    if (!Array.isArray(stored)) return []
+    return stored.filter(track =>
+      typeof track?.name === 'string' && typeof track.url === 'string' &&
+      track.url.startsWith('../music/') && track.tags && typeof track.tags === 'object' &&
+      !Array.isArray(track.tags) && Object.values(track.tags).every(value => typeof value === 'string')
+    )
+  } catch {
+    return []
+  }
+}
+
+function updatePlaylist(nextTracks, nextSelection) {
+  tracks = nextTracks
+  selection = nextSelection
+  try {
+    localStorage.setItem(playlistStorageKey, JSON.stringify(tracks))
+  } catch {
+    // The playlist can still be edited when storage is blocked or full.
+  }
+  renderPlaylist()
+}
 
 function element(tag, text) {
   const node = document.createElement(tag)
@@ -65,10 +91,9 @@ function addTracks(load) {
     try {
       const additions = await load()
       // A file can appear more than once in the playlist.
-      tracks = tracks.concat(additions.map(track => ({ ...track })))
-      selection ??= tracks[0] ?? null
+      const nextTracks = tracks.concat(additions.map(track => ({ ...track })))
       libraryError = ''
-      renderPlaylist()
+      updatePlaylist(nextTracks, selection ?? nextTracks[0] ?? null)
     } catch (error) {
       libraryError = `Could not add tracks (${error.message}).`
       renderTransport()
@@ -239,9 +264,8 @@ function renderPlaylist() {
 function removeSelected() {
   const index = tracks.indexOf(selection)
   if (index < 0) return
-  tracks = tracks.filter(track => track !== selection)
-  selection = tracks[Math.min(index, tracks.length - 1)] ?? null
-  renderPlaylist()
+  const nextTracks = tracks.filter(track => track !== selection)
+  updatePlaylist(nextTracks, nextTracks[Math.min(index, nextTracks.length - 1)] ?? null)
 }
 
 tbody.addEventListener('keydown', event => {
@@ -402,11 +426,7 @@ function setupMediaSession() {
 }
 
 byId('remove').addEventListener('click', removeSelected)
-byId('clear').addEventListener('click', () => {
-  tracks = []
-  selection = null
-  renderPlaylist()
-})
+byId('clear').addEventListener('click', () => updatePlaylist([], null))
 byId('play').addEventListener('click', () => {
   if (playback.playing) playback.pause()
   else playTrack()
@@ -434,5 +454,6 @@ for (const event of ['blur', 'pointercancel']) {
 
 playback.addEventListener('change', renderTransport)
 setupMediaSession()
+if (tracks.length) renderPlaylist()
 window.setInterval(renderProgress, 150)
 files.append(treeFolder('Music', '', true))
