@@ -134,6 +134,30 @@ tbody tr[data-selected] {
 }
 
 tbody tr[aria-current="true"] { font-weight: bold; }
+.album-header td {
+  padding-block-start: 0.55rem;
+  border-block-end: 0;
+}
+
+.album-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+.album-label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.album-label::after {
+  content: '';
+  flex: 1 0 0.75rem;
+  border-block-start: 1px solid var(--border);
+}
+
 .track-title {
   appearance: none;
   border: 0;

@@ -15,6 +15,7 @@ const tagLabels = {
 }
 
 let tracks = []
+let trackRows = []
 let selection = null
 let highlightedRow = null
 let currentRow = null
@@ -163,15 +164,34 @@ function renderTags(track) {
 function markSelection(track) {
   selection = track
   highlightedRow?.removeAttribute('data-selected')
-  highlightedRow = tbody.rows[tracks.indexOf(track)] ?? null
+  highlightedRow = trackRows[tracks.indexOf(track)] ?? null
   highlightedRow?.setAttribute('data-selected', '')
   byId('remove').disabled = !track
   renderTags(track)
 }
 
+function sameAlbum(track, other) {
+  const { artist, album } = track.tags
+  return Boolean(artist && album && other &&
+    artist === other.tags.artist && album === other.tags.album)
+}
+
+function albumHeader(text) {
+  const row = element('tr')
+  row.className = 'album-header'
+  const cell = element('td')
+  cell.colSpan = table.tHead.rows[0].cells.length - 1
+  const label = element('div')
+  label.className = 'album-label'
+  label.append(element('span', text))
+  cell.append(label)
+  row.append(element('td'), cell)
+  return row
+}
+
 function renderPlaylist() {
   const restoreFocus = tbody.contains(document.activeElement)
-  const rows = tracks.map((track, index) => {
+  trackRows = tracks.map((track, index) => {
     const row = element('tr')
     const title = element('button', track.tags.title || track.name)
     title.type = 'button'
@@ -193,6 +213,19 @@ function renderPlaylist() {
       element('td', track.tags.album || ''), element('td', track.tags.date || ''))
     return row
   })
+  const rows = []
+  let wasInAlbum = false
+  for (const [index, track] of tracks.entries()) {
+    const matchesPrevious = sameAlbum(track, tracks[index - 1])
+    const inAlbum = matchesPrevious || sameAlbum(track, tracks[index + 1])
+    if (inAlbum && !matchesPrevious) {
+      rows.push(albumHeader(`${track.tags.artist} — ${track.tags.album}`))
+    } else if (!inAlbum && wasInAlbum) {
+      rows.push(albumHeader('Uncategorized'))
+    }
+    rows.push(trackRows[index])
+    wasInAlbum = inAlbum
+  }
   tbody.replaceChildren(...rows)
   table.hidden = !tracks.length
   byId('playlist-empty').hidden = Boolean(tracks.length)
@@ -226,7 +259,7 @@ tbody.addEventListener('keydown', event => {
     case 'ArrowUp': {
       event.preventDefault()
       const nextIndex = index + (event.key === 'ArrowDown' ? 1 : -1)
-      tbody.rows[nextIndex]?.querySelector('button').focus()
+      trackRows[nextIndex]?.querySelector('button').focus()
       break
     }
   }
@@ -257,7 +290,7 @@ function renderTransport() {
     previewingSeek = false
   }
   currentRow?.removeAttribute('aria-current')
-  currentRow = tbody.rows[index] ?? null
+  currentRow = trackRows[index] ?? null
   currentRow?.setAttribute('aria-current', 'true')
 
   const play = byId('play')
