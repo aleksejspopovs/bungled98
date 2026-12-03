@@ -118,7 +118,9 @@ th, td {
   border-block-end: 1px solid var(--border);
 }
 
-#tracks tr > :first-child {
+.track-number {
+  width: 1%;
+  white-space: nowrap;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

@@ -183,9 +183,13 @@ function renderPlaylist() {
       markSelection(track)
     })
     row.addEventListener('dblclick', () => playback.cue(track, true))
+    const playlistNumber = element('td', index + 1)
+    playlistNumber.className = 'track-number'
+    const albumNumber = element('td', track.tags.tracknumber?.split('/')[0].trim() ?? '')
+    albumNumber.className = 'track-number'
     const titleCell = element('td')
     titleCell.append(title)
-    row.append(element('td', index + 1), titleCell, element('td', track.tags.artist || ''),
+    row.append(playlistNumber, albumNumber, titleCell, element('td', track.tags.artist || ''),
       element('td', track.tags.album || ''), element('td', track.tags.date || ''))
     return row
   })
