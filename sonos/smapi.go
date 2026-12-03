@@ -27,9 +27,34 @@ type service struct {
 	catalog atomic.Pointer[catalog]
 }
 
-func (s *service) purge() {
+// refreshCatalog is called by the service loop, which serializes cache replacements.
+func (s *service) refreshCatalog(force bool) error {
 	old := s.catalog.Load()
-	s.catalog.Store(newCatalog(old.upstream, old.client))
+	music, musicErr := old.fetch(rootMusicIndex)
+	playlists, playlistErr := old.fetch(rootPlaylistIndex)
+	err := errors.Join(musicErr, playlistErr)
+	musicVersion, playlistVersion := old.musicVersion, old.playlistVersion
+	if musicErr == nil && music.LastUpdated != "" {
+		musicVersion = music.LastUpdated
+	}
+	if playlistErr == nil && playlists.LastUpdated != "" {
+		playlistVersion = playlists.LastUpdated
+	}
+	if !force && musicVersion == old.musicVersion && playlistVersion == old.playlistVersion {
+		return err
+	}
+
+	fresh := newCatalog(old.upstream, old.client)
+	fresh.musicVersion, fresh.playlistVersion = musicVersion, playlistVersion
+	if musicErr == nil && music.LastUpdated == musicVersion {
+		fresh.cacheDocument(rootMusicIndex, music)
+	}
+	if playlistErr == nil && playlists.LastUpdated == playlistVersion {
+		fresh.cacheDocument(rootPlaylistIndex, playlists)
+	}
+	s.catalog.Store(fresh)
+	log.Print("Purged upstream metadata cache")
+	return err
 }
 
 type soapEnvelope struct {
@@ -288,9 +313,10 @@ func (s *service) serveSMAPI(response http.ResponseWriter, r *http.Request) {
 	c := s.catalog.Load()
 	switch call.XMLName.Local {
 	case "getLastUpdate":
+		version := c.version()
 		writeResponse(w, call, struct {
 			Result lastUpdate `xml:"getLastUpdateResult"`
-		}{lastUpdate{Catalog: c.version, Favorites: c.version}})
+		}{lastUpdate{Catalog: version, Favorites: version}})
 	case "getMetadata", "getExtendedMetadata", "getMediaMetadata", "getMediaURI":
 		c.serveItem(ctx, w, call)
 	default:

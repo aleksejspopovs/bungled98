@@ -11,13 +11,15 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
-const maxDocumentSize = 32 << 20
+const (
+	maxDocumentSize   = 32 << 20
+	rootMusicIndex    = "meta/meta.json"
+	rootPlaylistIndex = "playlists/meta.json"
+)
 
 var errNotFound = errors.New("item not found")
 
@@ -55,11 +57,12 @@ type playlistEntry struct {
 }
 
 type document struct {
-	Folders   []string
-	Songs     []trackFile
-	Playlists []playlistEntry
-	Tracks    []trackFile
-	Total     *int
+	Folders     []string
+	Songs       []trackFile
+	Playlists   []playlistEntry
+	Tracks      []trackFile
+	Total       *int
+	LastUpdated string `json:"last_updated,omitempty"`
 }
 
 type upstreamConfig struct {
@@ -68,11 +71,12 @@ type upstreamConfig struct {
 }
 
 type catalog struct {
-	upstream  upstreamConfig
-	client    *http.Client
-	version   string
-	mu        sync.Mutex
-	documents map[string]*documentLoad
+	upstream        upstreamConfig
+	client          *http.Client
+	musicVersion    string
+	playlistVersion string
+	mu              sync.Mutex
+	documents       map[string]*documentLoad
 }
 
 type documentLoad struct {
@@ -84,9 +88,25 @@ type documentLoad struct {
 func newCatalog(upstream upstreamConfig, client *http.Client) *catalog {
 	return &catalog{
 		upstream: upstream, client: client,
-		version:   strconv.FormatInt(time.Now().UnixNano(), 10),
 		documents: make(map[string]*documentLoad),
 	}
+}
+
+func (c *catalog) version() string {
+	if c.musicVersion == "" {
+		return c.playlistVersion
+	}
+	if c.playlistVersion == "" {
+		return c.musicVersion
+	}
+	return c.musicVersion + ":" + c.playlistVersion
+}
+
+// cacheDocument seeds a new catalog before it is shared with request handlers.
+func (c *catalog) cacheDocument(file string, doc document) {
+	loaded := &documentLoad{done: make(chan struct{}), doc: doc}
+	close(loaded.done)
+	c.documents[file] = loaded
 }
 
 func (c *catalog) load(ctx context.Context, file string) (document, error) {
@@ -135,9 +155,9 @@ func (c *catalog) fetch(file string) (document, error) {
 		// The scanner omits the music index for empty catalogs. Playlists
 		// are optional on older deployments.
 		switch file {
-		case "meta/meta.json":
+		case rootMusicIndex:
 			return document{Folders: []string{}, Songs: []trackFile{}}, nil
-		case "playlists/meta.json":
+		case rootPlaylistIndex:
 			return document{Folders: []string{}, Playlists: []playlistEntry{}}, nil
 		default:
 			return doc, errNotFound

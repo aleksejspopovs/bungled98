@@ -50,13 +50,15 @@ sudo curl --unix-socket /run/bungled98-sonos/smapi.sock \
 
 ## Refresh the catalog
 
-After uploading changed metadata or playlist files, run:
+The adapter fetches both root indexes at startup and every 15 minutes. It uses their `last_updated` timestamps to build the version returned by `getLastUpdate`. A change to either timestamp clears the cached music and playlist documents.
+
+To refresh immediately after uploading metadata or changing playlists, run:
 
 ```sh
 sudo systemctl reload bungled98-sonos
 ```
 
-Reload sends `SIGHUP`, clears the in-memory cache, and advances the version returned by `getLastUpdate`. The next request for each music index, playlist index, or playlist file fetches it again. If running the binary directly, send `SIGHUP` to its process.
+Reload sends `SIGHUP`, fetches both root indexes, and clears the rest of the cache even if the timestamps stay the same. If running the binary directly, send `SIGHUP` to its process.
 
 ## Troubleshoot adding the service
 

@@ -114,12 +114,18 @@ func TestPlaylistPaginationAndCachePurge(t *testing.T) {
 	}
 	const file = "/playlists/Set/mix.json"
 	documents := map[string]string{
-		"/playlists/meta.json":     `{"folders":["Set"],"playlists":[]}`,
+		"/meta/meta.json":          `{"folders":[],"songs":[],"last_updated":"100"}`,
+		"/playlists/meta.json":     `{"folders":["Set"],"playlists":[],"last_updated":"200"}`,
 		"/playlists/Set/meta.json": `{"folders":[],"playlists":[{"file":"mix.json","title":"Mix"}]}`,
 		file:                       string(data),
 	}
 	hits := make(map[string]int)
-	c := testCatalog(t, documents, hits)
+	s := &service{}
+	s.catalog.Store(testCatalog(t, documents, hits))
+	if err := s.refreshCatalog(false); err != nil {
+		t.Fatal(err)
+	}
+	c := s.catalog.Load()
 	folder := playlists.child(playlistFolder, "Set", "Set", nil)
 	mix := folder.child(playlist, "Set/mix.json", "Mix", nil)
 	page, err := c.browse(ctx, mix, 1, 10, false)
@@ -127,19 +133,60 @@ func TestPlaylistPaginationAndCachePurge(t *testing.T) {
 		t.Fatalf("playlist browse got %+v, %v", page, err)
 	}
 	id := page.Items[0].Track.ID
-	s := &service{}
-	s.catalog.Store(c)
 	documents[file] = strings.ReplaceAll(documents[file], "Original", "Updated")
+	if err := s.refreshCatalog(false); err != nil {
+		t.Fatal(err)
+	}
+	if s.catalog.Load() != c || hits["/meta/meta.json"] != 2 || hits["/playlists/meta.json"] != 2 {
+		t.Fatal("unchanged polling should refetch both roots and retain the cache")
+	}
 	item, err := c.resolve(ctx, id)
 	if err != nil || item.tags["title"] != "Original" || hits[file] != 1 {
 		t.Fatalf("cached lookup got %+v, %v, %d fetches", item, err, hits[file])
 	}
-	s.purge()
+	if err := s.refreshCatalog(true); err != nil {
+		t.Fatal(err)
+	}
 	fresh := s.catalog.Load()
 	item, err = fresh.resolve(ctx, id)
-	if err != nil || item.tags["title"] != "Updated" || hits[file] != 2 || c.version == fresh.version {
+	if err != nil || item.tags["title"] != "Updated" || hits[file] != 2 || c.version() != fresh.version() {
 		t.Fatalf("purged lookup got %+v, %v, %d fetches", item, err, hits[file])
 	}
+
+	documents[file] = strings.ReplaceAll(documents[file], "Updated", "Changed again")
+	documents["/playlists/meta.json"] = strings.ReplaceAll(documents["/playlists/meta.json"], "200", "201")
+	if err := s.refreshCatalog(false); err != nil {
+		t.Fatal(err)
+	}
+	fresh = s.catalog.Load()
+	item, err = fresh.resolve(ctx, id)
+	if err != nil || item.tags["title"] != "Changed again" || hits[file] != 3 {
+		t.Fatalf("playlist timestamp refresh got %+v, %v, %d fetches", item, err, hits[file])
+	}
+
+	body := `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><getLastUpdate xmlns="http://www.sonos.com/Services/1.1"/></s:Body></s:Envelope>`
+	checkVersion := func(want string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.serveSMAPI(w, httptest.NewRequest(http.MethodPost, "/smapi", strings.NewReader(body)))
+		var response struct {
+			Update lastUpdate `xml:"Body>getLastUpdateResponse>getLastUpdateResult"`
+		}
+		if err := xml.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || response.Update != (lastUpdate{Catalog: want, Favorites: want}) {
+			t.Fatalf("getLastUpdate returned HTTP %d and %+v, want version %q", w.Code, response.Update, want)
+		}
+	}
+	checkVersion("100:201")
+
+	documents["/meta/meta.json"] = strings.ReplaceAll(documents["/meta/meta.json"], "100", "101")
+	documents["/playlists/meta.json"] = "invalid JSON"
+	if err := s.refreshCatalog(false); err == nil {
+		t.Fatal("expected an error fetching the invalid playlist index")
+	}
+	checkVersion("101:201")
 }
 
 func TestBrowseMarksTrackPlayable(t *testing.T) {

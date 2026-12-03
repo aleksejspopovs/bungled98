@@ -41,7 +41,9 @@ uv run --project scanner scanner/scan.py --playlists path/to/source-playlists bu
 The scanner uses each playlist's `title`, falling back to the filename stem.
 Pass the same directory twice to refresh the indexes in place. The scanner
 skips `meta.json` as input and leaves playlist files untouched when refreshing
-in place.
+in place. Changes to a playlist's contents update the `last_updated` timestamp
+on its index and ancestor indexes. Upload the generated indexes with the
+playlist files so Sonos can pick up the changes automatically.
 
 Use the `+` beside a saved playlist to append its tracks in order. The Tags pane
 shows the saved playlist's notes when one of those tracks is selected.

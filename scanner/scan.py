@@ -2,8 +2,10 @@ import argparse
 import json
 import re
 
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import time
 
 import mutagen
 
@@ -43,7 +45,17 @@ def scan_song(path):
 def song_sorting_key(song_meta):
 	return song_meta['name']
 
-def scan_music(music_root, meta_root):
+def read_index(path):
+	try:
+		with path.open() as index_file:
+			index = json.load(index_file)
+	except FileNotFoundError:
+		return None
+	except ValueError:
+		return {}
+	return index if isinstance(index, dict) else {}
+
+def scan_music(music_root, meta_root, *, last_updated, deep=False):
 	assert music_root.is_dir()
 	meta_root.mkdir(exist_ok=True)
 
@@ -55,34 +67,53 @@ def scan_music(music_root, meta_root):
 		elif is_song(child.name):
 			songs.append(child.name)
 
-	folders.sort(key=natural_sort_key)
+	folders.sort(key=lambda name: (natural_sort_key(name), name))
 
-	songs_with_meta = [
-		{'name': name, 'tags': scan_song(music_root / name)}
-		for name in songs
-	]
-	songs_with_meta.sort(key=song_sorting_key)
-
-	total_songs = len(songs_with_meta)
-
+	total_songs = len(songs)
 	nonempty_folders = []
+	child_updated = False
 	for folder in folders:
-		folder_songs = scan_music(music_root / folder, meta_root / folder)
+		folder_songs, updated = scan_music(
+			music_root / folder, meta_root / folder, last_updated=last_updated, deep=deep,
+		)
+		child_updated |= updated
 		if folder_songs:
 			total_songs += folder_songs
 			nonempty_folders.append(folder)
 
-	if total_songs > 0:
-		meta = {
-			'folders': nonempty_folders,
-			'songs': songs_with_meta,
-			'total': total_songs,
-		}
-		meta_path = meta_root / 'meta.json'
-		with meta_path.open('w') as meta_file:
-			json.dump(meta, meta_file)
+	meta_path = meta_root / 'meta.json'
+	previous = read_index(meta_path)
+	if previous is None:
+		if total_songs == 0 and not child_updated:
+			return 0, False
+		previous = {}
 
-	return total_songs
+	previous_songs = previous.get('songs', [])
+	if deep or set(songs) != {song['name'] for song in previous_songs}:
+		songs_with_meta = [
+			{'name': name, 'tags': scan_song(music_root / name)}
+			for name in songs
+		]
+		songs_with_meta.sort(key=song_sorting_key)
+	else:
+		songs_with_meta = previous_songs
+
+	meta = {
+		'folders': nonempty_folders,
+		'songs': songs_with_meta,
+		'total': total_songs,
+	}
+	if (
+		not child_updated
+		and isinstance(previous.get('last_updated'), str)
+		and all(previous.get(key) == value for key, value in meta.items())
+	):
+		return total_songs, False
+
+	meta['last_updated'] = last_updated
+	with meta_path.open('w') as meta_file:
+		json.dump(meta, meta_file)
+	return total_songs, True
 
 def scan_playlist_file(path):
 	content = path.read_bytes()
@@ -109,7 +140,7 @@ def write_playlist_file(path, content):
 		pending.write_bytes(content)
 		pending.replace(path)
 
-def scan_playlists(input_root, output_root):
+def scan_playlists(input_root, output_root, *, last_updated):
 	input_root = input_root.resolve()
 	output_root = output_root.resolve()
 	copies = {}
@@ -118,23 +149,51 @@ def scan_playlists(input_root, output_root):
 	def scan_folder(source, destination):
 		folders = []
 		playlists = []
+		child_hashes = []
+		playlist_hashes = []
+		updated = False
 		children = sorted(source.iterdir(), key=lambda path: (natural_sort_key(path.name), path.name))
 		for child in children:
 			if child == output_root or child.name == 'meta.json':
 				continue
 			if child.is_dir() and not child.is_symlink():
-				if scan_folder(child, destination / child.name):
+				nonempty, child_hash, child_updated = scan_folder(child, destination / child.name)
+				updated |= child_updated
+				if nonempty:
 					folders.append(child.name)
+					child_hashes.append(child_hash)
 			elif child.is_file() and child.suffix.lower() == '.json':
 				entry, content = scan_playlist_file(child)
 				playlists.append(entry)
+				playlist_hashes.append(sha256(content).hexdigest())
 				if source != destination:
-					copies[destination / child.name] = content
+					copy = destination / child.name
+					try:
+						existing = copy.read_bytes()
+					except FileNotFoundError:
+						existing = None
+					if existing != content:
+						copies[copy] = content
+						updated = True
 
 		index = destination / 'meta.json'
-		if folders or playlists or source == input_root or index.is_file():
-			indexes[index] = {'folders': folders, 'playlists': playlists}
-		return bool(folders or playlists)
+		previous = read_index(index)
+		nonempty = bool(folders or playlists)
+		# Include descendant contents so in-place edits and interrupted scans
+		# still invalidate the root index even when its listing is unchanged.
+		digest = sha256(json.dumps([folders, playlists, child_hashes, playlist_hashes]).encode()).hexdigest()
+		if nonempty or source == input_root or previous is not None or updated:
+			meta = {'folders': folders, 'playlists': playlists, 'content_hash': digest}
+			previous = previous or {}
+			updated = (
+				updated
+				or not isinstance(previous.get('last_updated'), str)
+				or any(previous.get(key) != value for key, value in meta.items())
+			)
+			if updated:
+				meta['last_updated'] = last_updated
+				indexes[index] = meta
+		return nonempty, digest, updated
 
 	scan_folder(input_root, output_root)
 	for path, content in copies.items():
@@ -144,19 +203,21 @@ def scan_playlists(input_root, output_root):
 		write_playlist_file(path, content.encode('utf-8'))
 
 def main():
+	last_updated = str(int(time()))
 	parser = argparse.ArgumentParser(description='Scan music metadata or build saved playlist indexes.')
 	parser.add_argument('--playlists', action='store_true', help='Scan saved playlists instead of music')
+	parser.add_argument('--deep', action='store_true', help='Read and compare all music tags')
 	parser.add_argument('input_dir', type=Path)
 	parser.add_argument('output_dir', type=Path)
 	args = parser.parse_args()
 
 	if args.playlists:
 		try:
-			scan_playlists(args.input_dir, args.output_dir)
+			scan_playlists(args.input_dir, args.output_dir, last_updated=last_updated)
 		except (OSError, ValueError) as error:
 			parser.error(str(error))
 	else:
-		scan_music(args.input_dir, args.output_dir)
+		scan_music(args.input_dir, args.output_dir, last_updated=last_updated, deep=args.deep)
 
 if __name__ == '__main__':
 	main()

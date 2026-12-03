@@ -40,6 +40,11 @@ func run(socket string) error {
 	}
 	s := &service{}
 	s.catalog.Store(newCatalog(upstreamConfig{base: *base, user: user, password: password}, client))
+	refresh := func(force bool) {
+		if err := s.refreshCatalog(force); err != nil {
+			log.Printf("Could not refresh root metadata: %v", err)
+		}
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /smapi", s.serveSMAPI)
@@ -63,6 +68,10 @@ func run(socket string) error {
 		return err
 	}
 
+	refresh(false)
+	poll := time.NewTicker(15 * time.Minute)
+	defer poll.Stop()
+
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- server.Serve(listener)
@@ -73,10 +82,11 @@ func run(socket string) error {
 		select {
 		case err := <-serveErr:
 			return err
+		case <-poll.C:
+			refresh(false)
 		case received := <-signals:
 			if received == syscall.SIGHUP {
-				s.purge()
-				log.Print("Purged upstream metadata cache")
+				refresh(true)
 				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
