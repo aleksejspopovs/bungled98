@@ -55,13 +55,46 @@ def read_index(path):
 		return {}
 	return index if isinstance(index, dict) else {}
 
+def prune_output(input_root, output_root, live_folders, *, copied_playlists=False):
+	if not output_root.is_dir():
+		return
+
+	def prune(folder):
+		if folder == input_root and folder != output_root:
+			return
+		stale = folder not in live_folders
+
+		for child in folder.iterdir():
+			if not child.is_symlink() and child.is_dir():
+				prune(child)
+			elif stale and (
+				child.name == 'meta.json' or (copied_playlists and child.suffix.lower() == '.json')
+			):
+				child.unlink()
+
+		if stale and input_root != output_root and not any(folder.iterdir()):
+			folder.rmdir()
+
+	prune(output_root)
+
 def scan_music(music_root, meta_root, *, last_updated, deep=False):
+	music_root = music_root.resolve()
+	meta_root = meta_root.resolve()
+	live_folders = {meta_root}
+	result = scan_music_folder(music_root, meta_root, meta_root, live_folders, last_updated, deep)
+	if not meta_root.is_dir():
+		meta_root.mkdir(parents=True, exist_ok=True)
+	prune_output(music_root, meta_root, live_folders)
+	return result
+
+def scan_music_folder(music_root, meta_root, output_root, live_folders, last_updated, deep):
 	assert music_root.is_dir()
-	meta_root.mkdir(exist_ok=True)
 
 	folders = []
 	songs = []
 	for child in music_root.iterdir():
+		if child == output_root:
+			continue
 		if child.is_dir():
 			folders.append(child.name)
 		elif is_song(child.name):
@@ -73,14 +106,18 @@ def scan_music(music_root, meta_root, *, last_updated, deep=False):
 	nonempty_folders = []
 	child_updated = False
 	for folder in folders:
-		folder_songs, updated = scan_music(
-			music_root / folder, meta_root / folder, last_updated=last_updated, deep=deep,
+		folder_songs, updated = scan_music_folder(
+			music_root / folder, meta_root / folder, output_root, live_folders, last_updated, deep,
 		)
 		child_updated |= updated
 		if folder_songs:
 			total_songs += folder_songs
 			nonempty_folders.append(folder)
 
+	if total_songs == 0 and meta_root != output_root:
+		return 0, False
+
+	live_folders.add(meta_root)
 	meta_path = meta_root / 'meta.json'
 	previous = read_index(meta_path)
 	if previous is None:
@@ -111,6 +148,7 @@ def scan_music(music_root, meta_root, *, last_updated, deep=False):
 		return total_songs, False
 
 	meta['last_updated'] = last_updated
+	meta_root.mkdir(parents=True, exist_ok=True)
 	with meta_path.open('w') as meta_file:
 		json.dump(meta, meta_file)
 	return total_songs, True
@@ -145,6 +183,7 @@ def scan_playlists(input_root, output_root, *, last_updated):
 	output_root = output_root.resolve()
 	copies = {}
 	indexes = {}
+	live_folders = {output_root}
 
 	def scan_folder(source, destination):
 		folders = []
@@ -176,23 +215,25 @@ def scan_playlists(input_root, output_root, *, last_updated):
 						copies[copy] = content
 						updated = True
 
-		index = destination / 'meta.json'
-		previous = read_index(index)
 		nonempty = bool(folders or playlists)
+		if not nonempty and source != input_root:
+			return False, '', False
+
+		live_folders.add(destination)
+		index = destination / 'meta.json'
+		previous = read_index(index) or {}
 		# Include descendant contents so in-place edits and interrupted scans
 		# still invalidate the root index even when its listing is unchanged.
 		digest = sha256(json.dumps([folders, playlists, child_hashes, playlist_hashes]).encode()).hexdigest()
-		if nonempty or source == input_root or previous is not None or updated:
-			meta = {'folders': folders, 'playlists': playlists, 'content_hash': digest}
-			previous = previous or {}
-			updated = (
-				updated
-				or not isinstance(previous.get('last_updated'), str)
-				or any(previous.get(key) != value for key, value in meta.items())
-			)
-			if updated:
-				meta['last_updated'] = last_updated
-				indexes[index] = meta
+		meta = {'folders': folders, 'playlists': playlists, 'content_hash': digest}
+		updated = (
+			updated
+			or not isinstance(previous.get('last_updated'), str)
+			or any(previous.get(key) != value for key, value in meta.items())
+		)
+		if updated:
+			meta['last_updated'] = last_updated
+			indexes[index] = meta
 		return nonempty, digest, updated
 
 	scan_folder(input_root, output_root)
@@ -201,6 +242,7 @@ def scan_playlists(input_root, output_root, *, last_updated):
 	for path, index in indexes.items():
 		content = json.dumps(index, ensure_ascii=False, indent=2) + '\n'
 		write_playlist_file(path, content.encode('utf-8'))
+	prune_output(input_root, output_root, live_folders, copied_playlists=input_root != output_root)
 
 def main():
 	last_updated = str(int(time()))
