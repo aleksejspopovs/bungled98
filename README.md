@@ -10,3 +10,5 @@ It consists of two parts:
 * scanner/ scans the collection and dumps information about it into JSON files with the same folder structure.
   * This has two purposes: support static file hosting that does not provide directory listings and support tags without having to read them in the browser.
 * player/ reads the metadata and manages playback.
+
+See [PLAYLISTS.md](PLAYLISTS.md) for saved playlists.

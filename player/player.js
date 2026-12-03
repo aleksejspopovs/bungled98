@@ -25,15 +25,17 @@ let addQueue = Promise.resolve()
 let libraryError = ''
 let previewingSeek = false
 
+function isTrack(track) {
+  return typeof track?.name === 'string' && typeof track.url === 'string' &&
+    track.url.startsWith('../music/') && track.tags && typeof track.tags === 'object' &&
+    !Array.isArray(track.tags) && Object.values(track.tags).every(value => typeof value === 'string')
+}
+
 function readPlaylist() {
   try {
     const stored = JSON.parse(localStorage.getItem(playlistStorageKey))
     if (!Array.isArray(stored)) return []
-    return stored.filter(track =>
-      typeof track?.name === 'string' && typeof track.url === 'string' &&
-      track.url.startsWith('../music/') && track.tags && typeof track.tags === 'object' &&
-      !Array.isArray(track.tags) && Object.values(track.tags).every(value => typeof value === 'string')
-    )
+    return stored.filter(isTrack)
   } catch {
     return []
   }
@@ -64,7 +66,7 @@ function metadataFor(path) {
       const { folders, songs } = await response.json()
       return {
         folders,
-        tracks: songs.map(song => ({
+        entries: songs.map(song => ({
           ...song,
           tags: song.tags ?? {},
           url: `../music/${path}${encodeURIComponent(song.name)}`,
@@ -80,9 +82,39 @@ function metadataFor(path) {
 const folderPath = (path, folder) => `${path}${encodeURIComponent(folder)}/`
 
 async function folderTracks(path) {
-  const { folders, tracks } = await metadataFor(path)
+  const { folders, entries } = await metadataFor(path)
   const children = await Promise.all(folders.map(folder => folderTracks(folderPath(path, folder))))
-  return tracks.concat(children.flat())
+  return entries.concat(children.flat())
+}
+
+function isFileName(name) {
+  return typeof name === 'string' && name.length > 0 && name !== '.' && name !== '..' &&
+    !name.includes('/') && !name.includes('\\')
+}
+
+async function playlistIndex(path) {
+  const response = await fetch(`../playlists/${path}meta.json`)
+  if (!path && response.status === 404) return { folders: [], entries: [] }
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const index = await response.json()
+  if (!Array.isArray(index?.folders) || !index.folders.every(isFileName) ||
+      !Array.isArray(index.playlists) || !index.playlists.every(entry =>
+        isFileName(entry?.file) && typeof entry.title === 'string' && entry.title.trim())) {
+    throw new Error('Invalid playlist index')
+  }
+  return { folders: index.folders, entries: index.playlists }
+}
+
+async function playlistTracks(path, file) {
+  const response = await fetch(`../playlists/${path}${encodeURIComponent(file)}`)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const playlist = await response.json()
+  const notes = playlist?.notes ?? ''
+  if (typeof notes !== 'string' || !Array.isArray(playlist?.tracks) ||
+      !playlist.tracks.every(isTrack)) {
+    throw new Error('Invalid playlist file')
+  }
+  return playlist.tracks.map(track => ({ ...track, playlistNotes: notes }))
 }
 
 function addTracks(load) {
@@ -113,14 +145,37 @@ function addButton(label, load) {
   return button
 }
 
-function treeFolder(name, path, root = false) {
+const musicTree = {
+  load: metadataFor,
+  addFolder: folderTracks,
+  entry(track) {
+    const file = element('button', track.name)
+    file.className = 'file'
+    file.type = 'button'
+    file.addEventListener('focus', () => renderTags(track))
+    file.addEventListener('click', () => renderTags(track))
+    return [file, addButton(`Add ${track.name}`, () => [track])]
+  },
+}
+
+const playlistsTree = {
+  load: playlistIndex,
+  entry({ file, title }, path) {
+    return [element('span', title), addButton(`Add playlist ${title}`, () => playlistTracks(path, file))]
+  },
+}
+
+function treeFolder(tree, name, path = '', open = false) {
   const folder = element('div')
   folder.className = 'tree-folder'
   const details = element('details')
   const summary = element('summary', name)
   const list = element('ul')
   details.append(summary, list)
-  folder.append(details, addButton(`Add all tracks in ${name}`, () => folderTracks(path)))
+  folder.append(details)
+  if (tree.addFolder) {
+    folder.append(addButton(`Add all tracks in ${name}`, () => tree.addFolder(path)))
+  }
 
   let loaded = false
   async function expand() {
@@ -128,30 +183,26 @@ function treeFolder(name, path, root = false) {
     loaded = true
     list.replaceChildren(element('li', 'Loading…'))
     try {
-      const { folders, tracks } = await metadataFor(path)
-      const entries = folders.map(folder => {
+      const { folders, entries } = await tree.load(path)
+      const items = folders.map(folder => {
         const item = element('li')
-        item.append(treeFolder(folder, folderPath(path, folder)))
+        item.append(treeFolder(tree, folder, folderPath(path, folder)))
         return item
       })
-      if (folders.length && tracks.length) {
+      if (tree.addFolder && folders.length && entries.length) {
         const item = element('li', 'Files in this folder')
         item.className = 'tree-file'
-        item.append(addButton('Add files in this folder', () => tracks))
-        entries.unshift(item)
+        item.append(addButton('Add files in this folder', () => entries))
+        items.unshift(item)
       }
-      for (const track of tracks) {
+      for (const entry of entries) {
         const item = element('li')
         item.className = 'tree-file'
-        const file = element('button', track.name)
-        file.className = 'file'
-        file.type = 'button'
-        file.addEventListener('focus', () => renderTags(track))
-        file.addEventListener('click', () => renderTags(track))
-        item.append(file, addButton(`Add ${track.name}`, () => [track]))
-        entries.push(item)
+        item.append(...tree.entry(entry, path))
+        items.push(item)
       }
-      list.replaceChildren(...entries)
+      if (!items.length && tree === playlistsTree) items.push(element('li', 'No saved playlists.'))
+      list.replaceChildren(...items)
     } catch (error) {
       const item = element('li', `Could not load folder (${error.message}). `)
       const retry = element('button', 'Retry')
@@ -166,7 +217,7 @@ function treeFolder(name, path, root = false) {
   }
 
   details.addEventListener('toggle', expand)
-  details.open = root
+  details.open = open
   return folder
 }
 
@@ -183,6 +234,11 @@ function renderTags(track) {
     if (value) list.append(element('dt', tagLabels[key] ?? key), element('dd', value))
   }
   list.append(element('dt', 'File'), element('dd', track.name))
+  if (typeof track.playlistNotes === 'string' && track.playlistNotes.trim()) {
+    const notes = element('dd', track.playlistNotes)
+    notes.className = 'playlist-notes'
+    list.append(element('dt', 'Notes'), notes)
+  }
   tags.replaceChildren(list)
 }
 
@@ -456,4 +512,4 @@ playback.addEventListener('change', renderTransport)
 setupMediaSession()
 if (tracks.length) renderPlaylist()
 window.setInterval(renderProgress, 150)
-files.append(treeFolder('Music', '', true))
+files.append(treeFolder(playlistsTree, 'Playlists', '', true), treeFolder(musicTree, 'Music', '', true))

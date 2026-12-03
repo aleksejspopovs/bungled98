@@ -73,6 +73,7 @@ summary {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   gap: 0.35rem;
+  overflow-wrap: anywhere;
 }
 
 .tree-folder > .tree-add {
@@ -110,6 +111,7 @@ summary {
 
 dt { font-weight: 600; }
 dd { margin: 0; overflow-wrap: anywhere; }
+.playlist-notes { white-space: pre-wrap; }
 
 table { width: 100%; border-spacing: 0; }
 th, td {

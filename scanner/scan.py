@@ -1,9 +1,9 @@
+import argparse
 import json
 import re
-import sys
 
-from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import mutagen
 
@@ -84,13 +84,79 @@ def scan_music(music_root, meta_root):
 
 	return total_songs
 
-def main():
-	_, music_root, meta_root = sys.argv
+def scan_playlist_file(path):
+	content = path.read_bytes()
+	try:
+		playlist = json.loads(content)
+	except ValueError as error:
+		raise ValueError(f'{path}: invalid JSON ({error})') from error
 
-	music_root = Path(music_root)
-	meta_root = Path(meta_root)
-	
-	scan_music(music_root, meta_root)
+	if not isinstance(playlist, dict) or not isinstance(playlist.get('tracks'), list):
+		raise ValueError(f'{path}: expected a playlist object with a tracks array')
+	if not isinstance(playlist.get('notes', ''), str):
+		raise ValueError(f'{path}: notes must be a string')
+
+	title = playlist.get('title', path.stem)
+	if not isinstance(title, str) or not title.strip():
+		raise ValueError(f'{path}: title must be a nonempty string')
+
+	return {'file': path.name, 'title': title}, content
+
+def write_playlist_file(path, content):
+	path.parent.mkdir(parents=True, exist_ok=True)
+	with TemporaryDirectory(dir=path.parent) as staging:
+		pending = Path(staging) / path.name
+		pending.write_bytes(content)
+		pending.replace(path)
+
+def scan_playlists(input_root, output_root):
+	input_root = input_root.resolve()
+	output_root = output_root.resolve()
+	copies = {}
+	indexes = {}
+
+	def scan_folder(source, destination):
+		folders = []
+		playlists = []
+		children = sorted(source.iterdir(), key=lambda path: (natural_sort_key(path.name), path.name))
+		for child in children:
+			if child == output_root or child.name == 'meta.json':
+				continue
+			if child.is_dir() and not child.is_symlink():
+				if scan_folder(child, destination / child.name):
+					folders.append(child.name)
+			elif child.is_file() and child.suffix.lower() == '.json':
+				entry, content = scan_playlist_file(child)
+				playlists.append(entry)
+				if source != destination:
+					copies[destination / child.name] = content
+
+		index = destination / 'meta.json'
+		if folders or playlists or source == input_root or index.is_file():
+			indexes[index] = {'folders': folders, 'playlists': playlists}
+		return bool(folders or playlists)
+
+	scan_folder(input_root, output_root)
+	for path, content in copies.items():
+		write_playlist_file(path, content)
+	for path, index in indexes.items():
+		content = json.dumps(index, ensure_ascii=False, indent=2) + '\n'
+		write_playlist_file(path, content.encode('utf-8'))
+
+def main():
+	parser = argparse.ArgumentParser(description='Scan music metadata or build saved playlist indexes.')
+	parser.add_argument('--playlists', action='store_true', help='Scan saved playlists instead of music')
+	parser.add_argument('input_dir', type=Path)
+	parser.add_argument('output_dir', type=Path)
+	args = parser.parse_args()
+
+	if args.playlists:
+		try:
+			scan_playlists(args.input_dir, args.output_dir)
+		except (OSError, ValueError) as error:
+			parser.error(str(error))
+	else:
+		scan_music(args.input_dir, args.output_dir)
 
 if __name__ == '__main__':
 	main()
