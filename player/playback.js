@@ -192,10 +192,10 @@ export class Playback extends EventTarget {
 
   seek(position) {
     const buffer = this.buffers.get(this.track)?.buffer
-    if (!buffer) return
+    if (!buffer || !Number.isFinite(position)) return
     const resume = this.playing
     this.halt()
-    this.offset = Math.min(position, buffer.duration - 1 / buffer.sampleRate)
+    this.offset = Math.max(0, Math.min(position, buffer.duration - 1 / buffer.sampleRate))
     if (resume) this.play()
     else this.notify()
   }

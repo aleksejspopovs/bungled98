@@ -275,6 +275,92 @@ function renderTransport() {
   renderProgress()
 }
 
+function playTrack() {
+  if (playback.track) playback.play()
+  else if (tracks.length) playback.cue(selection ?? tracks[0], true)
+}
+
+function adjacentTrack(step) {
+  if (playback.track) return tracks[tracks.indexOf(playback.track) + step]
+}
+
+function moveTrack(step) {
+  const track = adjacentTrack(step)
+  if (track) playback.cue(track, playback.playing)
+}
+
+function setupAndroidAudioFocus() {
+  const android = navigator.userAgentData?.platform === 'Android' ||
+    /\bAndroid\b.*\bChrome\//.test(navigator.userAgent)
+  if (!android) return
+
+  // Chrome on Android needs a media element to request audio focus. The music
+  // stays on Web Audio so track boundaries still use the same audio clock.
+  const audio = new Audio()
+  audio.loop = true
+  audio.addEventListener('pause', () => {
+    if (audio.paused && playback.playing) playback.pause()
+  })
+
+  playback.addEventListener('change', () => {
+    if (playback.playing) {
+      if (!audio.hasAttribute('src')) {
+        audio.src = new URL('./media-session-silence.mp3', import.meta.url).href
+      }
+      if (audio.paused) {
+        audio.play().catch(() => {
+          // A rejected focus request should leave the music playing.
+        })
+      }
+    } else {
+      audio.pause()
+      if (!playback.track && audio.hasAttribute('src')) {
+        audio.removeAttribute('src')
+        audio.load()
+      }
+    }
+  })
+}
+
+function setupMediaSession() {
+  const session = navigator.mediaSession
+  if (!session) return
+
+  function setAction(action, handler) {
+    try {
+      session.setActionHandler(action, handler)
+    } catch (error) {
+      if (error.name !== 'NotSupportedError' && !(error instanceof TypeError)) throw error
+    }
+  }
+
+  setAction('play', playTrack)
+  setAction('pause', () => playback.pause())
+  setAction('stop', () => playback.stop())
+  setAction('seekto', ({ seekTime }) => playback.seek(seekTime))
+  setAction('seekbackward', ({ seekOffset }) => playback.seek(playback.position - (seekOffset ?? 10)))
+  setAction('seekforward', ({ seekOffset }) => playback.seek(playback.position + (seekOffset ?? 10)))
+
+  let publishedTrack = null
+  playback.addEventListener('change', () => {
+    const { track, duration, position } = playback
+    if (track !== publishedTrack && typeof MediaMetadata === 'function') {
+      publishedTrack = track
+      session.metadata = track ? new MediaMetadata({
+        title: track.tags.title || track.name,
+        artist: track.tags.artist ?? '',
+        album: track.tags.album ?? '',
+      }) : null
+    }
+
+    session.playbackState = playback.current ? 'playing' : track ? 'paused' : 'none'
+    session.setPositionState?.(duration > 0 ? { duration, position } : undefined)
+    setAction('previoustrack', adjacentTrack(-1) ? () => moveTrack(-1) : null)
+    setAction('nexttrack', adjacentTrack(1) ? () => moveTrack(1) : null)
+  })
+  setupAndroidAudioFocus()
+}
+
 byId('remove').addEventListener('click', removeSelected)
 byId('clear').addEventListener('click', () => {
   tracks = []
@@ -283,15 +369,11 @@ byId('clear').addEventListener('click', () => {
 })
 byId('play').addEventListener('click', () => {
   if (playback.playing) playback.pause()
-  else if (playback.track) playback.play()
-  else playback.cue(selection ?? tracks[0], true)
+  else playTrack()
 })
 byId('stop').addEventListener('click', () => playback.stop())
 for (const [id, step] of [['previous', -1], ['next', 1]]) {
-  byId(id).addEventListener('click', () => {
-    const track = tracks[tracks.indexOf(playback.track) + step]
-    if (track) playback.cue(track, playback.playing)
-  })
+  byId(id).addEventListener('click', () => moveTrack(step))
 }
 byId('volume').addEventListener('input', event => playback.setVolume(event.target.valueAsNumber))
 seek.addEventListener('input', () => {
@@ -311,5 +393,6 @@ for (const event of ['blur', 'pointercancel']) {
 }
 
 playback.addEventListener('change', renderTransport)
+setupMediaSession()
 window.setInterval(renderProgress, 150)
 files.append(treeFolder('Music', '', true))
