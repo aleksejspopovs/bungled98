@@ -507,10 +507,12 @@ function setupMediaSession() {
     const { track, duration, position } = playback
     if (track !== publishedTrack && typeof MediaMetadata === 'function') {
       publishedTrack = track
+      const cover = track ? coverURL(track) : undefined
       session.metadata = track ? new MediaMetadata({
         title: track.tags.title || track.name,
         artist: track.tags.artist ?? '',
         album: track.tags.album ?? '',
+        artwork: cover ? [{ src: cover }] : [],
       }) : null
     }
 
