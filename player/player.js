@@ -9,6 +9,7 @@ const seek = byId('seek')
 const time = byId('time')
 const playback = new Playback()
 const playlistStorageKey = 'bungled98.playlist.v1'
+const musicPrefix = '../music/'
 
 const metadata = new Map()
 const tagLabels = {
@@ -27,7 +28,7 @@ let previewingSeek = false
 
 function isTrack(track) {
   return typeof track?.name === 'string' && typeof track.url === 'string' &&
-    track.url.startsWith('../music/') && track.tags && typeof track.tags === 'object' &&
+    track.url.startsWith(musicPrefix) && track.tags && typeof track.tags === 'object' &&
     !Array.isArray(track.tags) && Object.values(track.tags).every(value => typeof value === 'string')
 }
 
@@ -69,7 +70,7 @@ function metadataFor(path) {
         entries: songs.map(song => ({
           ...song,
           tags: song.tags ?? {},
-          url: `../music/${path}${encodeURIComponent(song.name)}`,
+          url: `${musicPrefix}${path}${encodeURIComponent(song.name)}`,
         })),
       }
     })()
@@ -90,6 +91,32 @@ async function folderTracks(path) {
 function isFileName(name) {
   return typeof name === 'string' && name.length > 0 && name !== '.' && name !== '..' &&
     !name.includes('/') && !name.includes('\\')
+}
+
+function coverURL(track) {
+  if (!Array.isArray(track.cover) || track.cover.length !== 2) return
+  const [tree, coverPath] = track.cover
+  if ((tree !== 'music' && tree !== 'meta') || typeof coverPath !== 'string') return
+  if (!track.url.startsWith(musicPrefix) || /[?#]/.test(track.url)) return
+
+  let path
+  try {
+    path = track.url.slice(musicPrefix.length).split('/').map(decodeURIComponent)
+  } catch {
+    return
+  }
+  if (!path.every(isFileName)) return
+  path.pop()
+
+  const parts = coverPath.split('/')
+  if (!isFileName(parts.at(-1))) return
+  // A shared cover can live one level above the track's disc folder.
+  for (const part of parts) {
+    if (isFileName(part)) path.push(part)
+    else if (part === '..' && path.length) path.pop()
+    else return
+  }
+  return `../${tree}/${path.map(encodeURIComponent).join('/')}`
 }
 
 async function playlistIndex(path) {
@@ -239,7 +266,21 @@ function renderTags(track) {
     notes.className = 'playlist-notes'
     list.append(element('dt', 'Notes'), notes)
   }
-  tags.replaceChildren(list)
+  const artwork = coverURL(track)
+  if (artwork) {
+    const image = element('img')
+    image.className = 'tag-cover'
+    image.alt = track.tags.album ? `Cover art for ${track.tags.album}` : 'Cover art'
+    image.decoding = 'async'
+    image.addEventListener('error', () => image.remove(), { once: true })
+    image.src = artwork
+    const details = element('div')
+    details.className = 'tag-details'
+    details.append(list, image)
+    tags.replaceChildren(details)
+  } else {
+    tags.replaceChildren(list)
+  }
 }
 
 function markSelection(track) {

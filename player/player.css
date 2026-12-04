@@ -102,11 +102,41 @@ summary {
 
 .file:hover { text-decoration: underline; }
 
+#tags { container-type: inline-size; }
+
 #tags dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.4rem 0.6rem;
   margin: 0.6rem;
+}
+
+.tag-details {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.6rem;
+}
+
+#tags .tag-details dl {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.tag-cover {
+  flex: none;
+  inline-size: clamp(3rem, 31%, 6rem);
+  aspect-ratio: 1;
+  object-fit: contain;
+  object-position: center top;
+  border-radius: 0.2rem;
+}
+
+@container (max-width: 12rem) {
+  .tag-details { flex-direction: column-reverse; }
+  #tags .tag-details dl { inline-size: 100%; }
+  .tag-cover { inline-size: 3.5rem; }
 }
 
 dt { font-weight: 600; }
