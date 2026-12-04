@@ -189,6 +189,7 @@ def scan_songs(folder, destination, names, previous, disk_cover, deep):
 	for name in sorted(names):
 		previous_song = {} if read_tags else cached[name]
 		cover = disk_cover
+		read_cover = False
 		audio = None
 		if disk_cover is None:
 			cached_song = previous_song if reuse_embedded else {}
@@ -202,11 +203,15 @@ def scan_songs(folder, destination, names, previous, disk_cover, deep):
 			):
 				cover = old_cover
 			else:
-				audio = mutagen.File(folder / name)
-				cover = extract_cover(audio, destination)
-		elif read_tags:
+				read_cover = True
+		read_duration = 'duration_ms' not in previous_song
+		if read_tags or read_duration or read_cover:
 			audio = mutagen.File(folder / name)
+		if read_cover:
+			cover = extract_cover(audio, destination)
 		song = {'name': name, 'tags': song_tags(audio)} if read_tags else previous_song.copy()
+		if read_duration:
+			song['duration_ms'] = round(audio.info.length * 1000) if audio is not None else None
 		song['cover'] = cover
 		songs.append(song)
 	return songs
@@ -459,7 +464,7 @@ def main():
 	last_updated = str(int(time()))
 	parser = argparse.ArgumentParser(description='Scan music metadata or build saved playlist indexes.')
 	parser.add_argument('--playlists', action='store_true', help='Scan saved playlists instead of music')
-	parser.add_argument('--deep', action='store_true', help='Read and compare all music tags')
+	parser.add_argument('--deep', action='store_true', help='Read and compare all music tags and durations')
 	parser.add_argument('input_dir', type=Path)
 	parser.add_argument('output_dir', type=Path)
 	args = parser.parse_args()
