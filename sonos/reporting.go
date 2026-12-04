@@ -163,7 +163,7 @@ func (s *service) serveTimePlayed(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if len(rows) > 0 {
-		if err := s.storePlayback(ctx, rows); err != nil {
+		if err := s.storePlayback(ctx, "sonos", rows); err != nil {
 			log.Printf("Could not save Sonos playback reports: %v", err)
 			http.Error(w, "playback database unavailable", http.StatusServiceUnavailable)
 			return
@@ -173,7 +173,7 @@ func (s *service) serveTimePlayed(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "{}\n")
 }
 
-func (s *service) storePlayback(ctx context.Context, rows []playbackRow) error {
+func (s *service) storePlayback(ctx context.Context, source string, rows []playbackRow) error {
 	tx, err := s.playbackDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -181,14 +181,14 @@ func (s *service) storePlayback(ctx context.Context, rows []playbackRow) error {
 	defer tx.Rollback()
 	stmt, err := tx.PrepareContext(ctx, `
 INSERT INTO playback (timestamp_ms, path, duration_played_ms, track_duration_ms, source, report_id)
-VALUES (?, ?, ?, ?, 'sonos', NULLIF(?, ''))
+VALUES (?, ?, ?, ?, ?, NULLIF(?, ''))
 ON CONFLICT (source, report_id) DO NOTHING`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, row := range rows {
-		if _, err := stmt.ExecContext(ctx, row.timestampMS, row.path, row.playedMS, row.trackMS, row.reportID); err != nil {
+		if _, err := stmt.ExecContext(ctx, row.timestampMS, row.path, row.playedMS, row.trackMS, source, row.reportID); err != nil {
 			return err
 		}
 	}

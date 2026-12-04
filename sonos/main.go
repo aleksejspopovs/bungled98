@@ -57,6 +57,15 @@ func run(socket, playbackDB string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /smapi", s.serveSMAPI)
 	mux.HandleFunc("POST /timePlayed", s.serveTimePlayed)
+	if token := os.Getenv("BUNGLED98_PLAYER_REPORT_TOKEN"); token != "" {
+		origin := os.Getenv("BUNGLED98_PLAYER_ORIGIN")
+		if origin == "" {
+			origin = base.Scheme + "://" + base.Host
+		}
+		report := s.webReporting(origin, token)
+		mux.HandleFunc("OPTIONS /report/web", report)
+		mux.HandleFunc("POST /report/web", report)
+	}
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,

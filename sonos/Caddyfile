@@ -8,7 +8,7 @@
 		}
 	}
 
-	@token_paths path /smapi/* /report/*
+	@token_paths path /smapi/* /report/v2.3/*
 	vars @token_paths bungled98_token {file./etc/caddy/bungled98-smapi-token}
 	@sonos <<CEL
 		method('POST')
@@ -30,6 +30,13 @@
 		CEL
 	handle @reporting {
 		rewrite /timePlayed
+		reverse_proxy unix//run/bungled98-sonos/smapi.sock
+	}
+	@web_reporting {
+		path /report/web
+		method OPTIONS POST
+	}
+	handle @web_reporting {
 		reverse_proxy unix//run/bungled98-sonos/smapi.sock
 	}
 	handle {

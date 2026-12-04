@@ -6,6 +6,7 @@ export class Playback extends EventTarget {
   playing = false
   error = ''
   offset = 0
+  hasPlayback = false
   volume = 1
   buffers = new Map()
   request = 0
@@ -40,6 +41,7 @@ export class Playback extends EventTarget {
   }
 
   cue(track, play = false) {
+    this.reportEnd(this.position)
     this.halt()
     this.track = track
     this.offset = 0
@@ -103,6 +105,7 @@ export class Playback extends EventTarget {
 
       if (this.offset >= buffer.duration) this.offset = 0
       this.current = this.schedule(track, buffer, this.context.currentTime + 0.02, this.offset)
+      this.hasPlayback = true
       this.prepareNext()
       this.notify()
     } catch (error) {
@@ -147,11 +150,13 @@ export class Playback extends EventTarget {
   }
 
   finish() {
+    this.reportEnd(this.duration)
     if (this.next) {
       this.current = this.next
       this.next = null
       this.track = this.current.track
       this.offset = 0
+      this.hasPlayback = true
       this.prepareNext()
       this.notify()
     } else if (this.successor) {
@@ -161,6 +166,16 @@ export class Playback extends EventTarget {
       this.offset = this.duration
       this.playing = false
       this.notify()
+    }
+  }
+
+  reportEnd(position) {
+    if (!this.hasPlayback) return
+    this.hasPlayback = false
+    if (position >= 1) {
+      this.dispatchEvent(new CustomEvent('playbackend', {
+        detail: { track: this.track, position, duration: this.duration },
+      }))
     }
   }
 

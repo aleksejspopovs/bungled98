@@ -25,6 +25,7 @@ let displayedTrack = null
 let addQueue = Promise.resolve()
 let libraryError = ''
 let previewingSeek = false
+let reportingConfig
 
 function isTrack(track) {
   return typeof track?.name === 'string' && typeof track.url === 'string' &&
@@ -100,6 +101,42 @@ function trackPathParts(url) {
     if (parts.every(isFileName)) return parts
   } catch {
     return
+  }
+}
+
+async function loadReportingConfig() {
+  const response = await fetch('/config/player.json')
+  if (!response.ok) return
+  const { reporting } = await response.json()
+  if (typeof reporting?.url !== 'string' || typeof reporting?.token !== 'string' || !reporting.token) return
+  const url = new URL(reporting.url)
+  if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+    return { url, token: reporting.token }
+  }
+}
+
+async function reportPlayback({ detail: { track, position, duration } }) {
+  const parts = trackPathParts(track.url)
+  if (!parts) return
+  const config = await (reportingConfig ??= loadReportingConfig().catch(() => undefined))
+  if (!config) return
+
+  try {
+    const response = await fetch(config.url, {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      keepalive: true,
+      headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: parts.join('/'),
+        position_ms: Math.round(position * 1000),
+        duration_ms: Math.round(duration * 1000),
+      }),
+    })
+    if (!response.ok) console.warn(`Playback report returned HTTP ${response.status}.`)
+  } catch {
+    console.warn('Could not send playback report.')
   }
 }
 
@@ -573,6 +610,7 @@ for (const event of ['blur', 'pointercancel']) {
 }
 
 playback.addEventListener('change', renderTransport)
+playback.addEventListener('playbackend', reportPlayback)
 setupMediaSession()
 if (tracks.length) renderPlaylist()
 window.setInterval(renderProgress, 150)

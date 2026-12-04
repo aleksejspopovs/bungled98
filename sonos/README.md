@@ -13,9 +13,15 @@ BUNGLED98_UPSTREAM_URL=https://music.example.com
 BUNGLED98_UPSTREAM_USER=your-user
 BUNGLED98_UPSTREAM_PASSWORD=your-password
 BUNGLED98_ARTWORK_TOKEN=your-artwork-token
+
+# Optional web playback reporting
+# BUNGLED98_PLAYER_REPORT_TOKEN=your-web-reporting-token
+# BUNGLED98_PLAYER_ORIGIN=https://player.example.com
 ```
 
 For artwork, set `BUNGLED98_ARTWORK_TOKEN` to the same hex token as the artwork check in `build/fastly-b98-v9/snippets/recv-basic-auth-check.vcl`. Apply the snippet to the Fastly service and restart the adapter after changing the environment file.
+
+Set `BUNGLED98_PLAYER_REPORT_TOKEN` to enable web reporting. Set `BUNGLED98_PLAYER_ORIGIN` only if the browser player uses a different origin than `BUNGLED98_UPSTREAM_URL`. Use the scheme and hostname with no trailing slash. See the [web playback reporting setup](../README.md#web-playback-reporting).
 
 When running the binary directly, set the same environment variables. The build requires CGO and a C compiler for the bundled SQLite library. If you're updating an existing deployment, restart the service after installing the updated binary and unit and running `sudo systemctl daemon-reload`.
 
