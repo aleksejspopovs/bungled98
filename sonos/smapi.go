@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
@@ -24,7 +25,8 @@ const (
 )
 
 type service struct {
-	catalog atomic.Pointer[catalog]
+	catalog    atomic.Pointer[catalog]
+	playbackDB *sql.DB
 }
 
 // refreshCatalog is called by the service loop, which serializes cache replacements.

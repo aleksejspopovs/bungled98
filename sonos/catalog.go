@@ -48,10 +48,11 @@ var (
 )
 
 type trackFile struct {
-	Name  string
-	Tags  map[string]string
-	URL   string
-	Cover json.RawMessage `json:"cover,omitempty"`
+	Name       string
+	Tags       map[string]string
+	URL        string
+	Cover      json.RawMessage `json:"cover,omitempty"`
+	DurationMS *int64          `json:"duration_ms,omitempty"`
 }
 
 type playlistEntry struct {
@@ -258,6 +259,10 @@ func playlistTrackPath(raw string) (string, bool) {
 	if !ok || strings.ContainsAny(relative, "?#") {
 		return "", false
 	}
+	return decodeTrackPath(relative)
+}
+
+func decodeTrackPath(relative string) (string, bool) {
 	segments := strings.Split(relative, "/")
 	for i, segment := range segments {
 		decoded, err := url.PathUnescape(segment)

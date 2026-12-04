@@ -17,11 +17,11 @@ BUNGLED98_ARTWORK_TOKEN=your-artwork-token
 
 For artwork, set `BUNGLED98_ARTWORK_TOKEN` to the same hex token as the artwork check in `build/fastly-b98-v9/snippets/recv-basic-auth-check.vcl`. Apply the snippet to the Fastly service and restart the adapter after changing the environment file.
 
-When running the binary directly, set the same environment variables. If you're updating an existing deployment, restart the service after installing the updated unit and changing the environment file.
+When running the binary directly, set the same environment variables. The build requires CGO and a C compiler for the bundled SQLite library. If you're updating an existing deployment, restart the service after installing the updated binary and unit and running `sudo systemctl daemon-reload`.
 
 ```sh
 cd sonos
-go build -o /tmp/bungled98-sonos .
+CGO_ENABLED=1 go build -o /tmp/bungled98-sonos .
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin bungled98-sonos
 sudo install -m 0755 /tmp/bungled98-sonos /usr/local/bin/bungled98-sonos
 sudo install -m 0644 bungled98-sonos.service /etc/systemd/system/
@@ -38,7 +38,7 @@ sudo install -o root -g caddy -m 0640 /dev/null /etc/caddy/bungled98-smapi-token
 openssl rand -hex 16 | tr -d '\n' | sudo tee /etc/caddy/bungled98-smapi-token >/dev/null
 ```
 
-Replace the existing site block with the supplied Caddyfile block and reload Caddy. For both IPv4 and IPv6, Caddy requires the secret in the path, rewrites the request to `/smapi`, and proxies it over the Unix socket. Treat the full URL as a credential. Anyone who has it can obtain the upstream playback credentials and artwork token.
+Replace the existing site block with the supplied Caddyfile block and reload Caddy. For both IPv4 and IPv6, Caddy requires the secret in the path and proxies requests over the Unix socket. Treat the full URLs as credentials. The SMAPI URL grants access to the upstream playback credentials and artwork token.
 
 In the [Sonos Integration Sandbox](https://docs.sonos.com/docs/test-your-service), register `https://<your-hostname>/smapi/<secret>` as the SMAPI endpoint, using the value from `sudo cat /etc/caddy/bungled98-smapi-token`. Select **Anonymous** authentication and add your Sonos ID. Save the configuration and use **Refresh → Send** to publish it. The adapter exposes a shared, read-only catalog.
 
@@ -63,6 +63,16 @@ sudo systemctl reload bungled98-sonos
 
 Reload sends `SIGHUP`, fetches both root indexes, and clears the rest of the cache even if the timestamps stay the same. If running the binary directly, send `SIGHUP` to its process.
 
+## Enable playback reporting
+
+1. Run the updated music scanner against the existing music and metadata directories, upload the updated metadata, and reload the adapter. A regular scan backfills `duration_ms` in existing music `meta.json` files. Use `--deep` if you also need to refresh durations for files replaced under the same name.
+2. Install the updated binary and systemd unit, then run `sudo systemctl daemon-reload` and `sudo systemctl restart bungled98-sonos`. Apply the updated [Caddyfile](Caddyfile) site block and reload Caddy. Its reporting route uses the existing `/etc/caddy/bungled98-smapi-token` file.
+3. Set **Reporting Endpoint** under **Sonos Music API** in the Sonos dashboard to `https://<your-hostname>/report/v2.3/<secret>`. Save and publish the sandbox configuration with **Refresh → Send**. Sonos appends `/timePlayed` to that base URL. See [Sonos reporting setup](https://docs.sonos.com/docs/add-reporting).
+
+The adapter records only `final` reports in the `playback` table at `/var/lib/bungled98-sonos/playback.sqlite3`. For a direct launch, use `-playback-db /path/to/playback.sqlite3` to override the default `playback.sqlite3` in the current directory. SQLite uses WAL with full synchronization and a timestamp index for ordered and range queries.
+
+Each row stores `timestamp_ms` (Unix epoch milliseconds), `path` (relative to `music/`), `duration_played_ms`, `track_duration_ms`, and `source` (`sonos`). The timestamp estimates when playback ended by subtracting the difference between `timeSincePlaybackMillis` and `durationPlayedMillis` from the receipt time, capped at receipt time. Pauses followed by a resume can make this estimate early. Track duration is `NULL` when the catalog has no measured duration. Sonos report IDs, when supplied, make retry inserts idempotent.
+
 ## Troubleshoot adding the service
 
 On the server running the adapter and Caddy, follow both journals while retrying in the Sonos app:
@@ -71,4 +81,4 @@ On the server running the adapter and Caddy, follow both journals while retrying
 sudo journalctl -f -u caddy -u bungled98-sonos -o short-iso
 ```
 
-Caddy's `http.log.access.bungled98_sonos` entries show the source IP, method and status. The adapter logs the SOAP operation, status and duration. A `404` on a SOAP POST usually means the URL token differs from the token file or Caddy cannot read the file. A `502` points to the adapter or the Unix socket. After changing the Sandbox settings, allow up to ten minutes for Sonos to publish them.
+Caddy's `http.log.access.bungled98_sonos` entries show the source IP, method, status, and `request.uri`. The logger replaces exactly 32 lowercase hex characters between two slashes or between a slash and the end of the URI with `[redacted]`. The adapter logs the SOAP operation, status and duration. A `404` on a SOAP POST usually means the URL token differs from the token file or Caddy cannot read the file. A `502` points to the adapter or the Unix socket. After changing the Sandbox settings, allow up to ten minutes for Sonos to publish them.

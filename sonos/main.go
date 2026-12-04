@@ -16,13 +16,14 @@ import (
 
 func main() {
 	socket := flag.String("socket", "/run/bungled98-sonos/smapi.sock", "Unix socket to listen on")
+	playbackDB := flag.String("playback-db", "playback.sqlite3", "Path to the SQLite playback database")
 	flag.Parse()
-	if err := run(*socket); err != nil {
+	if err := run(*socket, *playbackDB); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(socket string) error {
+func run(socket, playbackDB string) error {
 	base, err := url.Parse(os.Getenv("BUNGLED98_UPSTREAM_URL"))
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Hostname() == "" || base.User != nil {
 		return errors.New("BUNGLED98_UPSTREAM_URL must be an HTTP(S) URL without embedded credentials")
@@ -38,7 +39,12 @@ func run(socket string) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	s := &service{}
+	db, err := openPlaybackDB(playbackDB)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	s := &service{playbackDB: db}
 	s.catalog.Store(newCatalog(upstreamConfig{
 		base: *base, user: user, password: password, artworkToken: os.Getenv("BUNGLED98_ARTWORK_TOKEN"),
 	}, client))
@@ -50,6 +56,7 @@ func run(socket string) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /smapi", s.serveSMAPI)
+	mux.HandleFunc("POST /timePlayed", s.serveTimePlayed)
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,

@@ -4,11 +4,12 @@
 		format filter {
 			request>headers delete
 			resp_headers delete
-			request>uri delete
+			request>uri regexp `/[0-9a-f]{32}(/|$)` `/[redacted]$1`
 		}
 	}
 
-	vars /smapi/* bungled98_token {file./etc/caddy/bungled98-smapi-token}
+	@token_paths path /smapi/* /report/*
+	vars @token_paths bungled98_token {file./etc/caddy/bungled98-smapi-token}
 	@sonos <<CEL
 		method('POST')
 		&& {path}.matches('^/smapi/[0-9a-f]+$')
@@ -18,6 +19,17 @@
 		CEL
 	handle @sonos {
 		rewrite /smapi
+		reverse_proxy unix//run/bungled98-sonos/smapi.sock
+	}
+	@reporting <<CEL
+		method('POST')
+		&& {path}.matches('^/report/v2[.]3/[0-9a-f]+/timePlayed$')
+		&& type({http.vars.bungled98_token}) == string
+		&& size({http.vars.bungled98_token}) in [32, 64]
+		&& {path} == '/report/v2.3/' + {http.vars.bungled98_token} + '/timePlayed'
+		CEL
+	handle @reporting {
+		rewrite /timePlayed
 		reverse_proxy unix//run/bungled98-sonos/smapi.sock
 	}
 	handle {
