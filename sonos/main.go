@@ -39,7 +39,9 @@ func run(socket string) error {
 		},
 	}
 	s := &service{}
-	s.catalog.Store(newCatalog(upstreamConfig{base: *base, user: user, password: password}, client))
+	s.catalog.Store(newCatalog(upstreamConfig{
+		base: *base, user: user, password: password, artworkToken: os.Getenv("BUNGLED98_ARTWORK_TOKEN"),
+	}, client))
 	refresh := func(force bool) {
 		if err := s.refreshCatalog(force); err != nil {
 			log.Printf("Could not refresh root metadata: %v", err)

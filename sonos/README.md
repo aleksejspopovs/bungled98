@@ -1,6 +1,6 @@
 # bungled98 on Sonos
 
-The Go adapter serves SOAP 1.1 SMAPI at `/smapi`. Open **Playlists** for the site's saved playlists or **Music** to browse the directory tree. Saved playlists keep their original track order, including repeats. You can also queue music folders. Playback goes directly to the static host using the Basic Auth header returned to Sonos.
+The Go adapter serves SOAP 1.1 SMAPI at `/smapi`. Open **Playlists** for the site's saved playlists or **Music** to browse the directory tree. Saved playlists keep their original track order, including repeats. You can also queue music folders. Playback goes directly to the static host using the Basic Auth header returned to Sonos. Song and album artwork uses the same host with a separate `sonos_art` query token.
 
 ## Deploy
 
@@ -12,7 +12,10 @@ Create `/etc/bungled98-sonos.env` with `sudoedit` and fill in the static host an
 BUNGLED98_UPSTREAM_URL=https://music.example.com
 BUNGLED98_UPSTREAM_USER=your-user
 BUNGLED98_UPSTREAM_PASSWORD=your-password
+BUNGLED98_ARTWORK_TOKEN=your-artwork-token
 ```
+
+For artwork, set `BUNGLED98_ARTWORK_TOKEN` to the same hex token as the artwork check in `build/fastly-b98-v9/snippets/recv-basic-auth-check.vcl`. Apply the snippet to the Fastly service and restart the adapter after changing the environment file.
 
 When running the binary directly, set the same environment variables. If you're updating an existing deployment, restart the service after installing the updated unit and changing the environment file.
 
@@ -35,7 +38,7 @@ sudo install -o root -g caddy -m 0640 /dev/null /etc/caddy/bungled98-smapi-token
 openssl rand -hex 16 | tr -d '\n' | sudo tee /etc/caddy/bungled98-smapi-token >/dev/null
 ```
 
-Replace the existing site block with the supplied Caddyfile block and reload Caddy. For both IPv4 and IPv6, Caddy requires the secret in the path, rewrites the request to `/smapi`, and proxies it over the Unix socket. Treat the full URL as a credential. Anyone who has it can call `getMediaURI` and obtain the upstream credentials.
+Replace the existing site block with the supplied Caddyfile block and reload Caddy. For both IPv4 and IPv6, Caddy requires the secret in the path, rewrites the request to `/smapi`, and proxies it over the Unix socket. Treat the full URL as a credential. Anyone who has it can obtain the upstream playback credentials and artwork token.
 
 In the [Sonos Integration Sandbox](https://docs.sonos.com/docs/test-your-service), register `https://<your-hostname>/smapi/<secret>` as the SMAPI endpoint, using the value from `sudo cat /etc/caddy/bungled98-smapi-token`. Select **Anonymous** authentication and add your Sonos ID. Save the configuration and use **Refresh → Send** to publish it. The adapter exposes a shared, read-only catalog.
 

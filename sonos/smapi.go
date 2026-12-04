@@ -120,17 +120,27 @@ type mediaTrack struct {
 type trackMetadata struct {
 	Artist      string `xml:"artist,omitempty"`
 	Album       string `xml:"album,omitempty"`
+	AlbumArtURI string `xml:"albumArtURI,omitempty"`
 	TrackNumber int64  `xml:"trackNumber,omitempty"`
 	CanPlay     bool   `xml:"canPlay"`
 }
 
-func (i item) mediaEntry() mediaEntry {
+func (c *catalog) mediaEntry(ctx context.Context, i item) mediaEntry {
 	if i.kind != track {
 		collection := &mediaCollection{ID: i.id, Type: "container", Title: displayText(i.title), CanEnumerate: true}
 		if i.kind == playlist {
 			collection.Type = "playlist"
 		}
 		collection.CanPlay = i.kind == playlist || i.kind == musicFolder && i.path != ""
+		if i.kind == musicFolder && i.path != "" && ctx.Err() == nil {
+			// A missing child index should not prevent browsing the parent.
+			doc, err := c.load(ctx, i.musicIndex())
+			if err == nil && len(doc.Songs) > 0 && len(doc.Folders)+len(doc.Playlists)+len(doc.Tracks) == 0 {
+				collection.Type = "album"
+				artwork := c.coverURL(i.path, doc.Cover)
+				collection.AlbumArtURI = &artwork // An empty URI selects Sonos's default artwork.
+			}
+		}
 		return mediaEntry{Collection: collection}
 	}
 	title := i.tags["title"]
@@ -146,23 +156,11 @@ func (i item) mediaEntry() mediaEntry {
 		ID: i.id, Type: "track", Title: displayText(title), MIMEType: audioType(i.path),
 		Metadata: trackMetadata{
 			Artist: displayText(i.tags["artist"]), Album: displayText(i.tags["album"]),
+			AlbumArtURI: c.coverURL(path.Dir(i.path), i.cover),
 			TrackNumber: max(0, trackNumber),
 			CanPlay:     true,
 		},
 	}}
-}
-
-func (c *catalog) mediaEntry(ctx context.Context, i item) mediaEntry {
-	entry := i.mediaEntry()
-	if i.kind == musicFolder && i.path != "" && ctx.Err() == nil {
-		// A missing child index should not prevent browsing the parent.
-		doc, err := c.load(ctx, i.musicIndex())
-		if err == nil && len(doc.Songs) > 0 && len(doc.Folders)+len(doc.Playlists)+len(doc.Tracks) == 0 {
-			entry.Collection.Type = "album"
-			entry.Collection.AlbumArtURI = new(string) // Use Sonos's default artwork.
-		}
-	}
-	return entry
 }
 
 func displayText(s string) string {
@@ -256,7 +254,7 @@ func (c *catalog) browse(ctx context.Context, parent item, index, count int, rec
 	slots := make(chan struct{}, 8)
 	for index, child := range page.items {
 		if child.kind != musicFolder || child.path == "" {
-			list.Items[index] = child.mediaEntry()
+			list.Items[index] = c.mediaEntry(ctx, child)
 			continue
 		}
 		// Cold pages can require one index fetch per folder.
@@ -355,7 +353,7 @@ func (c *catalog) serveItem(ctx context.Context, w http.ResponseWriter, call soa
 		}
 		writeResponse(w, call, struct {
 			Result *mediaTrack `xml:"getMediaMetadataResult"`
-		}{item.mediaEntry().Track})
+		}{c.mediaEntry(ctx, item).Track})
 	case "getMediaURI":
 		if item.kind != track {
 			writeCatalogFault(w, errNotFound)

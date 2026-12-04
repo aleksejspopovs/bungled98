@@ -19,6 +19,7 @@ const (
 	maxDocumentSize   = 32 << 20
 	rootMusicIndex    = "meta/meta.json"
 	rootPlaylistIndex = "playlists/meta.json"
+	artworkTokenParam = "sonos_art"
 )
 
 var errNotFound = errors.New("item not found")
@@ -37,6 +38,7 @@ type item struct {
 	id, title, path string
 	kind            itemKind
 	tags            map[string]string
+	cover           json.RawMessage
 }
 
 var (
@@ -46,9 +48,10 @@ var (
 )
 
 type trackFile struct {
-	Name string
-	Tags map[string]string
-	URL  string
+	Name  string
+	Tags  map[string]string
+	URL   string
+	Cover json.RawMessage `json:"cover,omitempty"`
 }
 
 type playlistEntry struct {
@@ -62,12 +65,14 @@ type document struct {
 	Playlists   []playlistEntry
 	Tracks      []trackFile
 	Total       *int
-	LastUpdated string `json:"last_updated,omitempty"`
+	Cover       json.RawMessage `json:"cover,omitempty"`
+	LastUpdated string          `json:"last_updated,omitempty"`
 }
 
 type upstreamConfig struct {
 	base           url.URL
 	user, password string
+	artworkToken   string
 }
 
 type catalog struct {
@@ -226,7 +231,9 @@ func (c *catalog) children(ctx context.Context, parent item) ([]item, *int, erro
 		if !validSegment(song.Name) {
 			return nil, nil, fmt.Errorf("%s contains an invalid track name", file)
 		}
-		items = append(items, parent.child(track, path.Join(parent.path, song.Name), song.Name, song.Tags))
+		child := parent.child(track, path.Join(parent.path, song.Name), song.Name, song.Tags)
+		child.cover = song.Cover
+		items = append(items, child)
 	}
 	for _, entry := range doc.Playlists {
 		if !validSegment(entry.File) || entry.File == "meta.json" || strings.TrimSpace(entry.Title) == "" {
@@ -239,7 +246,9 @@ func (c *catalog) children(ctx context.Context, parent item) ([]item, *int, erro
 		if !ok || song.Name == "" {
 			return nil, nil, fmt.Errorf("%s contains an invalid playlist track", file)
 		}
-		items = append(items, parent.child(track, mediaPath, song.Name, song.Tags))
+		child := parent.child(track, mediaPath, song.Name, song.Tags)
+		child.cover = song.Cover
+		items = append(items, child)
 	}
 	return items, doc.Total, nil
 }
@@ -263,6 +272,34 @@ func playlistTrackPath(raw string) (string, bool) {
 func (c *catalog) mediaURL(song item) string {
 	u := c.upstream.base
 	u.Path = "/music/" + song.path
+	return u.String()
+}
+
+func (c *catalog) coverURL(folder string, reference json.RawMessage) string {
+	var cover []string
+	if c.upstream.artworkToken == "" || len(reference) == 0 || json.Unmarshal(reference, &cover) != nil || len(cover) != 2 {
+		return ""
+	}
+	tree, file := cover[0], cover[1]
+	if tree != "music" && tree != "meta" || !validSegment(path.Base(file)) {
+		return ""
+	}
+	for _, segment := range strings.Split(file, "/") {
+		if segment != ".." && !validSegment(segment) {
+			return ""
+		}
+	}
+	relative := path.Join(folder, file)
+	if relative == ".." || strings.HasPrefix(relative, "../") {
+		return ""
+	}
+
+	u := c.upstream.base
+	u.Path = "/" + path.Join(tree, relative)
+	u.RawPath = ""
+	query := u.Query()
+	query.Set(artworkTokenParam, c.upstream.artworkToken)
+	u.RawQuery = query.Encode()
 	return u.String()
 }
 

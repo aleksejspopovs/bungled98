@@ -18,8 +18,9 @@ import (
 type catalogTransport func(*http.Request) (*http.Response, error)
 
 const (
-	testUpstreamUser     = "test-user"
-	testUpstreamPassword = "test-password"
+	testUpstreamUser     = "test/user@example"
+	testUpstreamPassword = "test:password#%&"
+	testArtworkToken     = "test-artwork-token"
 )
 
 func (fn catalogTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -46,9 +47,10 @@ func testCatalog(t *testing.T, documents map[string]string, hits map[string]int)
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	return newCatalog(upstreamConfig{
-		base:     url.URL{Scheme: "https", Host: "example.test"},
-		user:     testUpstreamUser,
-		password: testUpstreamPassword,
+		base:         url.URL{Scheme: "https", Host: "example.test"},
+		user:         testUpstreamUser,
+		password:     testUpstreamPassword,
+		artworkToken: testArtworkToken,
 	}, client)
 }
 
@@ -238,8 +240,9 @@ func TestRootBrowseMarksCollectionsEnumerable(t *testing.T) {
 func TestSongOnlyFoldersArePlayableAlbums(t *testing.T) {
 	s := &service{}
 	s.catalog.Store(testCatalog(t, map[string]string{
-		"/meta/meta.json":        `{"folders":["Record","Mixed","Empty","Missing"],"songs":[]}`,
-		"/meta/Record/meta.json": `{"folders":[],"songs":[{"name":"01.mp3"},{"name":"02.mp3"}],"total":2}`,
+		"/meta/meta.json":        `{"folders":["Record","No Art","Mixed","Empty","Missing"],"songs":[]}`,
+		"/meta/Record/meta.json": `{"folders":[],"cover":["music","../Covers/Front & #.jpg"],"songs":[{"name":"01.mp3","cover":["meta","Cover ä %.jpg"]},{"name":"02.mp3","cover":["music","../../outside.jpg"]}],"total":2}`,
+		"/meta/No Art/meta.json": `{"folders":[],"songs":[{"name":"01.mp3"}],"total":1}`,
 		"/meta/Mixed/meta.json":  `{"folders":["Disc"],"songs":[{"name":"01.mp3"}]}`,
 		"/meta/Empty/meta.json":  `{"folders":[],"songs":[]}`,
 	}, make(map[string]int)))
@@ -255,20 +258,34 @@ func TestSongOnlyFoldersArePlayableAlbums(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	checkCover := func(raw, wantPath string) {
+		t.Helper()
+		art, err := url.Parse(raw)
+		if err != nil || art.Scheme != "https" || art.Host != "example.test" ||
+			art.Path != wantPath || art.User != nil || art.Fragment != "" ||
+			len(art.Query()) != 1 || art.Query().Get("sonos_art") != testArtworkToken {
+			t.Fatalf("incorrect artwork URL for %q", wantPath)
+		}
+	}
 	var listing struct {
 		Collections []mediaCollection `xml:"Body>getMetadataResponse>getMetadataResult>mediaCollection"`
 	}
 	const firstPage = `<index>0</index><count>10</count>`
 	call("getMetadata", `<id>music</id>`+firstPage, &listing)
-	if len(listing.Collections) != 4 {
-		t.Fatalf("got %d collections, want 4", len(listing.Collections))
+	if len(listing.Collections) != 5 {
+		t.Fatalf("got %d collections, want 5", len(listing.Collections))
 	}
 	album := listing.Collections[0]
 	if album.Title != "Record" || album.Type != "album" || !album.CanPlay || !album.CanEnumerate || album.AlbumArtURI == nil {
 		t.Fatalf("unexpected album metadata: %+v", album)
 	}
-	for _, collection := range listing.Collections[1:] {
-		if collection.Type != "container" {
+	checkCover(*album.AlbumArtURI, "/music/Covers/Front & #.jpg")
+	defaultArt := listing.Collections[1]
+	if defaultArt.Type != "album" || defaultArt.AlbumArtURI == nil || *defaultArt.AlbumArtURI != "" {
+		t.Fatalf("unexpected default artwork for %q", defaultArt.Title)
+	}
+	for _, collection := range listing.Collections[2:] {
+		if collection.Type != "container" || collection.AlbumArtURI != nil {
 			t.Errorf("%q has type %q, want container", collection.Title, collection.Type)
 		}
 	}
@@ -277,7 +294,8 @@ func TestSongOnlyFoldersArePlayableAlbums(t *testing.T) {
 		Collection mediaCollection `xml:"Body>getExtendedMetadataResponse>getExtendedMetadataResult>mediaCollection"`
 	}
 	call("getExtendedMetadata", albumID, &details)
-	if details.Collection.ID != album.ID || details.Collection.Type != "album" || !details.Collection.CanPlay {
+	if details.Collection.ID != album.ID || details.Collection.Type != "album" || !details.Collection.CanPlay ||
+		details.Collection.AlbumArtURI == nil || *details.Collection.AlbumArtURI != *album.AlbumArtURI {
 		t.Fatalf("unexpected extended album metadata: %+v", details.Collection)
 	}
 	var playback struct {
@@ -287,5 +305,16 @@ func TestSongOnlyFoldersArePlayableAlbums(t *testing.T) {
 	tracks := playback.Tracks
 	if len(tracks) != 2 || tracks[0].Title != "01.mp3" || tracks[1].Title != "02.mp3" || !tracks[0].Metadata.CanPlay || !tracks[1].Metadata.CanPlay {
 		t.Fatalf("unexpected Play All tracks: %+v", tracks)
+	}
+	checkCover(tracks[0].Metadata.AlbumArtURI, "/meta/Record/Cover ä %.jpg")
+	if tracks[1].Metadata.AlbumArtURI != "" {
+		t.Fatal("track artwork escaped the music tree")
+	}
+	var trackDetails struct {
+		Track mediaTrack `xml:"Body>getMediaMetadataResponse>getMediaMetadataResult"`
+	}
+	call("getMediaMetadata", "<id>"+tracks[0].ID+"</id>", &trackDetails)
+	if trackDetails.Track.Metadata.AlbumArtURI != tracks[0].Metadata.AlbumArtURI {
+		t.Fatal("track details and browse returned different artwork")
 	}
 }
