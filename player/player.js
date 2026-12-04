@@ -93,19 +93,22 @@ function isFileName(name) {
     !name.includes('/') && !name.includes('\\')
 }
 
+function trackPathParts(url) {
+  if (!url.startsWith(musicPrefix) || /[?#]/.test(url)) return
+  try {
+    const parts = url.slice(musicPrefix.length).split('/').map(decodeURIComponent)
+    if (parts.every(isFileName)) return parts
+  } catch {
+    return
+  }
+}
+
 function coverURL(track) {
   if (!Array.isArray(track.cover) || track.cover.length !== 2) return
   const [tree, coverPath] = track.cover
   if ((tree !== 'music' && tree !== 'meta') || typeof coverPath !== 'string') return
-  if (!track.url.startsWith(musicPrefix) || /[?#]/.test(track.url)) return
-
-  let path
-  try {
-    path = track.url.slice(musicPrefix.length).split('/').map(decodeURIComponent)
-  } catch {
-    return
-  }
-  if (!path.every(isFileName)) return
+  const path = trackPathParts(track.url)
+  if (!path) return
   path.pop()
 
   const parts = coverPath.split('/')
@@ -311,6 +314,24 @@ function albumHeader(text) {
   return row
 }
 
+function durationCell(track) {
+  const format = millis => Number.isFinite(millis) && millis >= 0 ? timestamp(millis / 1000) : ''
+  const cell = element('td', format(track.duration_ms))
+  cell.className = 'track-duration'
+  // Older playlists store track URLs and tags without the scanner's duration.
+  if (track.duration_ms === undefined) {
+    const parts = trackPathParts(track.url)
+    if (parts) {
+      const name = parts.pop()
+      const folder = parts.reduce(folderPath, '')
+      metadataFor(folder).then(({ entries }) => {
+        cell.textContent = format(entries.find(entry => entry.name === name)?.duration_ms)
+      }, () => {})
+    }
+  }
+  return cell
+}
+
 function renderPlaylist() {
   const restoreFocus = tbody.contains(document.activeElement)
   trackRows = tracks.map((track, index) => {
@@ -332,7 +353,7 @@ function renderPlaylist() {
     const titleCell = element('td')
     titleCell.append(title)
     row.append(playlistNumber, albumNumber, titleCell, element('td', track.tags.artist || ''),
-      element('td', track.tags.album || ''), element('td', track.tags.date || ''))
+      element('td', track.tags.date || ''), element('td', track.tags.album || ''), durationCell(track))
     return row
   })
   const rows = []

@@ -149,7 +149,7 @@ th, td {
   text-align: start;
 }
 
-.track-number {
+.track-number, .track-duration {
   width: 1%;
   white-space: nowrap;
   text-align: right;
